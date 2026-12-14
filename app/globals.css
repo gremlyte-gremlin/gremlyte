@@ -1,0 +1,296 @@
+@import "tailwindcss";
+
+@theme {
+  --font-mono: "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --color-bg: #11171c;
+  --color-surface: #171f25;
+  --color-surface-raised: #202b33;
+  --color-border: #38505c;
+  --color-input-border: color-mix(in srgb, var(--color-ink) 68%, var(--color-bg));
+  --color-ink: #e5edf0;
+  --color-ink-muted: #afbdc6;
+  --color-ink-faint: #9cabb6;
+
+  --color-accent: #a2e4cf;
+  --color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  --color-accent-text: #a2e4cf;
+  --color-accent-ink: #142b26;
+  --color-good: #8fd694;
+  --color-good-soft: color-mix(in srgb, var(--color-good) 14%, transparent);
+  --color-warn: #f3c383;
+  --color-warn-soft: color-mix(in srgb, var(--color-warn) 14%, transparent);
+  --color-crit: #f5a6a8;
+  --color-crit-soft: color-mix(in srgb, var(--color-crit) 14%, transparent);
+  --color-active: #a5cbeb;
+  --color-active-soft: color-mix(in srgb, var(--color-active) 14%, transparent);
+
+  --radius-xs: 0;
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  --shadow-sm: 0 0 #0000;
+
+  /* External-source team colors, assigned per Paperclip team/company. */
+  --color-team-1: #6fb7c9;
+  --color-team-2: #c9a46f;
+  --color-team-3: #a58fd1;
+  --color-team-4: #7fbf8a;
+  --color-team-5: #d38c9d;
+  --color-team-6: #9aa7b8;
+}
+
+@layer base {
+  :root { color-scheme: dark; }
+  body { font-family: var(--font-mono); }
+  ::selection { background: var(--color-accent); color: var(--color-accent-ink); }
+  :focus-visible { outline: 2px solid var(--color-warn); outline-offset: 2px; }
+  button:not(:disabled), select:not(:disabled) { cursor: pointer; }
+}
+
+.tui-width {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  padding-inline: clamp(12px, 3vw, 40px);
+}
+
+a[aria-current="page"].tui-tab {
+  background: var(--color-bg);
+  color: var(--color-accent);
+  border-color: var(--color-border);
+  border-bottom-color: var(--color-bg);
+}
+
+/* Blinking block cursor after PageHeader title. */
+.tui-cursor { animation: tui-blink 1.1s steps(1) infinite; color: var(--color-accent); }
+@keyframes tui-blink { 50% { opacity: 0; } }
+
+.tui-header-stars > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  background: var(--color-ink-muted);
+  opacity: 0.12;
+  animation: tui-star-twinkle ease-in-out infinite;
+}
+
+.tui-header-stars > span:nth-child(4n) {
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+
+@keyframes tui-star-twinkle {
+  0%, 100% { opacity: 0.12; }
+  45% { opacity: 0.32; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse, .tui-cursor, .tui-header-stars > span { animation: none; }
+}
+
+/* ---------- Themes (picker in the footer; ids in lib/themes.ts). Unlayered, so they override @theme. ---------- */
+:root[data-theme="tokyo-night"] {
+  --color-bg: #1a1b26;
+  --color-surface: #16161e;
+  --color-surface-raised: #292e42;
+  --color-border: #3b4261;
+  --color-ink: #c0caf5;
+  --color-ink-muted: #a9b1d6;
+  --color-ink-faint: #9aa5ce;
+  --color-accent: #7aa2f7;
+  --color-accent-text: #7aa2f7;
+  --color-accent-ink: #1a1b26;
+  --color-good: #9ece6a;
+  --color-warn: #e0af68;
+  --color-crit: #f7768e;
+  --color-active: #7dcfff;
+  --color-team-1: #7aa2f7;
+  --color-team-2: #e0af68;
+  --color-team-3: #bb9af7;
+  --color-team-4: #9ece6a;
+  --color-team-5: #f7768e;
+  --color-team-6: #73daca;
+}
+:root[data-theme="catppuccin-mocha"] {
+  --color-bg: #1e1e2e;
+  --color-surface: #181825;
+  --color-surface-raised: #313244;
+  --color-border: #45475a;
+  --color-ink: #cdd6f4;
+  --color-ink-muted: #bac2de;
+  --color-ink-faint: #a6adc8;
+  --color-accent: #cba6f7;
+  --color-accent-text: #cba6f7;
+  --color-accent-ink: #1e1e2e;
+  --color-good: #a6e3a1;
+  --color-warn: #f9e2af;
+  --color-crit: #f38ba8;
+  --color-active: #89b4fa;
+  --color-team-1: #89b4fa;
+  --color-team-2: #fab387;
+  --color-team-3: #cba6f7;
+  --color-team-4: #a6e3a1;
+  --color-team-5: #f5c2e7;
+  --color-team-6: #94e2d5;
+}
+:root[data-theme="dracula"] {
+  --color-bg: #282a36;
+  --color-surface: #21222c;
+  --color-surface-raised: #44475a;
+  --color-border: #6272a4;
+  --color-ink: #f8f8f2;
+  --color-ink-muted: #d0d3e6;
+  --color-ink-faint: #a9b0d4;
+  --color-accent: #bd93f9;
+  --color-accent-text: #bd93f9;
+  --color-accent-ink: #282a36;
+  --color-good: #50fa7b;
+  --color-warn: #ffb86c;
+  --color-crit: #ff5555;
+  --color-active: #8be9fd;
+  --color-team-1: #8be9fd;
+  --color-team-2: #ffb86c;
+  --color-team-3: #bd93f9;
+  --color-team-4: #50fa7b;
+  --color-team-5: #ff79c6;
+  --color-team-6: #f1fa8c;
+}
+:root[data-theme="gruvbox-dark"] {
+  --color-bg: #282828;
+  --color-surface: #1d2021;
+  --color-surface-raised: #3c3836;
+  --color-border: #665c54;
+  --color-ink: #ebdbb2;
+  --color-ink-muted: #d5c4a1;
+  --color-ink-faint: #bdae93;
+  --color-accent: #fabd2f;
+  --color-accent-text: #fabd2f;
+  --color-accent-ink: #282828;
+  --color-good: #b8bb26;
+  --color-warn: #fe8019;
+  --color-crit: #fb4934;
+  --color-active: #83a598;
+  --color-team-1: #83a598;
+  --color-team-2: #fe8019;
+  --color-team-3: #d3869b;
+  --color-team-4: #b8bb26;
+  --color-team-5: #fb4934;
+  --color-team-6: #8ec07c;
+}
+:root[data-theme="nord"] {
+  --color-bg: #2e3440;
+  --color-surface: #3b4252;
+  --color-surface-raised: #434c5e;
+  --color-border: #4c566a;
+  --color-ink: #eceff4;
+  --color-ink-muted: #d8dee9;
+  --color-ink-faint: #b8c2d3;
+  --color-accent: #88c0d0;
+  --color-accent-text: #88c0d0;
+  --color-accent-ink: #2e3440;
+  --color-good: #a3be8c;
+  --color-warn: #ebcb8b;
+  --color-crit: #d57780;
+  --color-active: #81a1c1;
+  --color-team-1: #88c0d0;
+  --color-team-2: #d08770;
+  --color-team-3: #b48ead;
+  --color-team-4: #a3be8c;
+  --color-team-5: #bf616a;
+  --color-team-6: #8fbcbb;
+}
+:root[data-theme="github-dark"] {
+  --color-bg: #0d1117;
+  --color-surface: #161b22;
+  --color-surface-raised: #21262d;
+  --color-border: #30363d;
+  --color-ink: #e6edf3;
+  --color-ink-muted: #b1bac4;
+  --color-ink-faint: #8d96a0;
+  --color-accent: #58a6ff;
+  --color-accent-text: #58a6ff;
+  --color-accent-ink: #0d1117;
+  --color-good: #3fb950;
+  --color-warn: #d29922;
+  --color-crit: #f85149;
+  --color-active: #79c0ff;
+  --color-team-1: #58a6ff;
+  --color-team-2: #f0883e;
+  --color-team-3: #bc8cff;
+  --color-team-4: #3fb950;
+  --color-team-5: #ff7b72;
+  --color-team-6: #39c5cf;
+}
+:root[data-theme="catppuccin-latte"] {
+  --color-bg: #eff1f5;
+  --color-surface: #e6e9ef;
+  --color-surface-raised: #dce0e8;
+  --color-border: #acb0be;
+  --color-ink: #4c4f69;
+  --color-ink-muted: #5c5f77;
+  --color-ink-faint: #6c6f85;
+  --color-accent: #8839ef;
+  --color-accent-text: #8839ef;
+  --color-accent-ink: #eff1f5;
+  --color-good: #2f7d1f;
+  --color-warn: #b0670a;
+  --color-crit: #d20f39;
+  --color-active: #1e66f5;
+  --color-team-1: #1e66f5;
+  --color-team-2: #fe640b;
+  --color-team-3: #8839ef;
+  --color-team-4: #40a02b;
+  --color-team-5: #ea76cb;
+  --color-team-6: #179299;
+  color-scheme: light;
+}
+:root[data-theme="solarized-light"] {
+  --color-bg: #fdf6e3;
+  --color-surface: #eee8d5;
+  --color-surface-raised: #e4ddc8;
+  --color-border: #93a1a1;
+  --color-ink: #073642;
+  --color-ink-muted: #586e75;
+  --color-ink-faint: #657b83;
+  --color-accent: #268bd2;
+  --color-accent-text: #1a6ba5;
+  --color-accent-ink: #fdf6e3;
+  --color-good: #5f6e00;
+  --color-warn: #8f6c00;
+  --color-crit: #c82a27;
+  --color-active: #1a6ba5;
+  --color-team-1: #268bd2;
+  --color-team-2: #cb4b16;
+  --color-team-3: #6c71c4;
+  --color-team-4: #859900;
+  --color-team-5: #d33682;
+  --color-team-6: #2aa198;
+  color-scheme: light;
+}
+:root[data-theme="github-light"] {
+  --color-bg: #ffffff;
+  --color-surface: #f6f8fa;
+  --color-surface-raised: #eaeef2;
+  --color-border: #d0d7de;
+  --color-ink: #1f2328;
+  --color-ink-muted: #59636e;
+  --color-ink-faint: #656d76;
+  --color-accent: #0969da;
+  --color-accent-text: #0969da;
+  --color-accent-ink: #ffffff;
+  --color-good: #1a7f37;
+  --color-warn: #9a6700;
+  --color-crit: #d1242f;
+  --color-active: #0969da;
+  --color-team-1: #0969da;
+  --color-team-2: #bc4c00;
+  --color-team-3: #8250df;
+  --color-team-4: #1a7f37;
+  --color-team-5: #bf3989;
+  --color-team-6: #1b7c83;
+  color-scheme: light;
+}

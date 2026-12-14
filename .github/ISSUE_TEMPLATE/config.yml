@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/gremlyte-gremlin/gremlyte/blob/HEAD/SECURITY.md
+    about: Use the private reporting address in the security policy.
+  - name: Gremlyte support
+    url: https://github.com/gremlyte-gremlin/gremlyte#support
+    about: Email grem-support@gremlyte.com for general questions.

@@ -1,0 +1,59 @@
+# Gremlyte: app + Redis. `cp .env.example .env`, fill it in, then `docker compose up -d`.
+# Browse to http://localhost:3000 (put a TLS reverse proxy in front for anything beyond localhost).
+# The app port is published on 127.0.0.1 only. Keep it that way when the reverse proxy is on this host.
+# Otherwise set GREMLYTE_BIND to the one interface your proxy uses. Docker-published ports bypass ufw/firewalld
+# INPUT rules, so "firewall it" alone does not protect 0.0.0.0 (see Docker's DOCKER-USER chain docs).
+services:
+  gremlyte:
+    image: gremlyte:latest
+    build:
+      context: .
+      args:
+        BUILD_TIME: ${BUILD_TIME:-}
+    restart: unless-stopped
+    ports:
+      - "${GREMLYTE_BIND:-127.0.0.1}:${GREMLYTE_PORT:-3000}:3000"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    env_file: .env
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      SQLITE_DATA_DIR: /data
+      # Optional connector config (see gremlyte.config.example.yaml). Uncomment together with the volume line below.
+      # GREMLYTE_CONFIG: /app/gremlyte.config.yaml
+    volumes:
+      - gremlyte-data:/data
+      # - ./gremlyte.config.yaml:/app/gremlyte.config.yaml:ro
+      # Trust a self-signed gateway certificate instead of disabling TLS checks:
+      # - ./gateway-ca.pem:/certs/gateway-ca.pem:ro   (and set NODE_EXTRA_CA_CERTS=/certs/gateway-ca.pem in .env)
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    # Password required; not published to the host. Persisted to the named volume.
+    # The password goes in via a config file (not argv, so it is not in `ps` or `docker inspect`). No spaces in it.
+    command: ["redis-server", "/etc/redis/redis.conf", "--appendonly", "yes"]
+    configs:
+      - source: redis_conf
+        target: /etc/redis/redis.conf
+    # The image entrypoint chowns /data and drops to the redis user, which needs these three.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - gremlyte-redis:/data
+
+configs:
+  redis_conf:
+    content: |
+      requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+
+volumes:
+  gremlyte-data:
+  gremlyte-redis:

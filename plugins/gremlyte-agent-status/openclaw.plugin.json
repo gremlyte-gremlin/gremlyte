@@ -1,0 +1,23 @@
+{
+  "id": "gremlyte-agent-status",
+
+  "name": "Gremlyte Agent Status",
+  "description": "Reports subagent RUNNING/IDLE/ERROR state to Redis for the Gremlyte dashboard.",
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "redisAgentScript": {
+        "type": "string",
+        "description": "Path to redis-agent.sh"
+      },
+      "mainAgentKey": {
+        "type": "string",
+        "description": "Dashboard key of the main agent (default: main)"
+      }
+    }
+  }
+}

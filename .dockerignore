@@ -1,0 +1,11 @@
+node_modules
+.next
+.git
+data
+*.md
+!README.md
+.env
+.env.local
+.env*.local
+gremlyte.config.yaml
+npm-debug.log*

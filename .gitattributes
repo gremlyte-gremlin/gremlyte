@@ -1,0 +1,5 @@
+/docs/HANDOFF-users.md export-ignore
+/docs/CRITIQUE-*.md export-ignore
+/docs/users-and-setup.md export-ignore
+/docs/*-SPEC.md export-ignore
+/docs/plan-limits-*.png export-ignore
