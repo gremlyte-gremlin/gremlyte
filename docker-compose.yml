@@ -1,4 +1,5 @@
-# Gremlyte: app + Redis. `cp .env.example .env`, fill it in, then `docker compose up -d`.
+# Gremlyte: app + built-in Redis. `cp .env.example .env`, then `docker compose up -d`.
+# Redis needs no setup: its password is generated on first start and it is reachable only on an internal network.
 # Browse to http://localhost:3000 (put a TLS reverse proxy in front for anything beyond localhost).
 # The app port is published on 127.0.0.1 only. Keep it that way when the reverse proxy is on this host.
 # Otherwise set GREMLYTE_BIND to the one interface your proxy uses. Docker-published ports bypass ufw/firewalld
@@ -20,40 +21,71 @@ services:
     environment:
       REDIS_HOST: redis
       REDIS_PORT: "6379"
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      # Always the generated password: an old REDIS_PASSWORD left in .env must not override it.
+      REDIS_PASSWORD: ""
+      REDIS_PASSWORD_FILE: /secrets/redis.pass
       SQLITE_DATA_DIR: /data
       # Optional connector config (see gremlyte.config.example.yaml). Uncomment together with the volume line below.
       # GREMLYTE_CONFIG: /app/gremlyte.config.yaml
+    networks: [default, backend]
     volumes:
       - gremlyte-data:/data
+      - gremlyte-secrets:/secrets:ro
       # - ./gremlyte.config.yaml:/app/gremlyte.config.yaml:ro
       # Trust a self-signed gateway certificate instead of disabling TLS checks:
       # - ./gateway-ca.pem:/certs/gateway-ca.pem:ro   (and set NODE_EXTRA_CA_CERTS=/certs/gateway-ca.pem in .env)
     depends_on:
-      - redis
+      redis-secret:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+
+  # One-shot: generates the Redis password into the secrets volume on first start and hands the empty Redis data
+  # volume to the redis user (uid 999), then exits. Only it needs CHOWN, so Redis itself runs with no capabilities.
+  # To rotate it: `docker compose down`, `docker volume rm <project>_gremlyte-secrets`, `docker compose up -d`.
+  redis-secret:
+    image: redis:7.4-alpine
+    restart: "no"
+    network_mode: none
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e; umask 022
+        [ -s /secrets/redis.pass ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /secrets/redis.pass
+        printf 'requirepass %s\n' "$$(cat /secrets/redis.pass)" > /secrets/redis.conf
+        [ "$$(stat -c %u /data)" = 999 ] || chown 999:1000 /data
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - gremlyte-secrets:/secrets
+      - gremlyte-redis:/data
 
   redis:
     image: redis:7.4-alpine
     restart: unless-stopped
-    # Password required; not published to the host. Persisted to the named volume.
-    # The password goes in via a config file (not argv, so it is not in `ps` or `docker inspect`). No spaces in it.
-    command: ["redis-server", "/etc/redis/redis.conf", "--appendonly", "yes"]
-    configs:
-      - source: redis_conf
-        target: /etc/redis/redis.conf
-    # The image entrypoint chowns /data and drops to the redis user, which needs these three.
+    # Internal network only (no host port, no internet). The generated password is read from a config file,
+    # not argv, so it is not in `ps` or `docker inspect`. Data persists in the named volume.
+    command: ["redis-server", "/secrets/redis.conf", "--appendonly", "yes"]
+    depends_on:
+      redis-secret:
+        condition: service_completed_successfully
+    networks: [backend]
+    # Runs as the redis user from the start, so the image entrypoint skips its root chown step: no capabilities at all.
+    user: "999:1000"
     cap_drop: [ALL]
-    cap_add: [CHOWN, SETUID, SETGID]
     security_opt:
       - no-new-privileges:true
     volumes:
       - gremlyte-redis:/data
+      - gremlyte-secrets:/secrets:ro
 
-configs:
-  redis_conf:
-    content: |
-      requirepass ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+networks:
+  backend:
+    internal: true
 
 volumes:
   gremlyte-data:
   gremlyte-redis:
+  gremlyte-secrets:

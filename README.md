@@ -14,10 +14,6 @@ Gremlyte also includes an activity log, service health checks, and a small work 
 git clone https://github.com/gremlyte-gremlin/gremlyte.git
 cd gremlyte
 cp .env.example .env
-
-# Create a Redis password (hex only: spaces, quotes or $ break the Redis config)
-openssl rand -hex 32   # paste the output as REDIS_PASSWORD in .env
-
 docker compose up -d --build
 ```
 
