@@ -8,7 +8,12 @@ import type { ApprovalItem } from '@/lib/connectors/types';
 
 export type Approval = ApprovalItem;
 
-const platformName = (p: unknown) => (p === 'ig' ? 'instagram' : 'facebook');
+// Hermes sends fb/ig; any other source names its platform itself.
+const PLATFORM_ALIASES = new Map([['fb', 'facebook'], ['ig', 'instagram']]);
+const platformName = (p: unknown) => {
+  const name = typeof p === 'string' ? p.trim().toLowerCase().slice(0, 30) : '';
+  return PLATFORM_ALIASES.get(name) ?? (name || 'social');
+};
 
 function title(item: Approval): string {
   const mid = item.kind === 'social_post' ? platformName(item.fields?.platform) : (item.level || 'info');
@@ -37,7 +42,8 @@ function Body({ item }: { item: Approval }) {
           <img src={img.url} alt={img.alt || 'Attachment'} className="size-32 shrink-0 border border-border object-cover" />
         )}
         <div className="min-w-0 flex-1">
-          {social && typeof f.topic === 'string' && <p className="text-sm text-ink-muted"><span className="text-accent">{f.platform === 'ig' ? 'ig' : 'fb'}</span> · {f.topic}</p>}
+          {social && typeof f.topic === 'string' && <p className="text-sm text-ink-muted"><span className="text-accent">{platformName(f.platform)}</span> · {f.topic}</p>}
+          {social && item.title && item.title !== item.body && item.title !== f.topic && <p className="break-words text-sm font-bold">{item.title}</p>}
           <p className="whitespace-pre-wrap break-words text-sm">{social ? item.body : item.title}</p>
           {!social && item.body && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-muted">{item.body}</p>}
         </div>
