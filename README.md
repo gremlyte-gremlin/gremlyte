@@ -1,12 +1,54 @@
-# Gremlyte
+<p align="center"><img src="public/gremlet.png" width="112" alt="The Gremlet holding a lantern"></p>
+<h1 align="center">Gremlyte</h1>
+<p align="center">A self-hosted dashboard to see what your AI agents are doing<br>and decide what they can do next.</p>
+<p align="center">
+  <a href="#quickstart-docker-compose">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#connectors">Connectors</a> ·
+  <a href="docs/mcp.md">MCP</a> ·
+  <a href="https://gremlyte.com">Website</a>
+</p>
 
-Gremlyte is a self-hosted dashboard for monitoring AI agents and reviewing the actions they want to take. [gremlyte.com](https://gremlyte.com)
+![Gremlyte Overview showing agent status, pending approvals, service health, and subscription usage](docs/screenshots/overview.png)
 
-- **One roster for every agent.** See status, current tasks, and recent history for OpenClaw, Paperclip, and any agent that can report via REST or MCP.
-- **One approvals inbox.** Any agent can submit a request over [REST](#ingest-api-bring-any-agent) or [MCP](docs/mcp.md). A human reviews it, and actions with external side effects require explicit confirmation.
-- **Plan limits in one place.** See [subscription usage and reset times](docs/plan-limits.md) for Claude, Codex, Copilot, and Cursor.
+## Features
 
-Gremlyte also includes an activity log, service health checks, and a small work board.
+### See what your agents are doing
+
+See each agent's status, current task, and recent history in one roster, grouped by team. Connect OpenClaw and Paperclip directly, or let agents report over [REST](#ingest-api-bring-any-agent) or [MCP](docs/mcp.md).
+
+### Review actions before they happen
+
+Approve or reject agent requests from one inbox. Actions with external side effects require explicit confirmation. The confirmation tells you what the action will do before you approve it.
+
+![Approval confirmation warning that merging a pull request will trigger a deploy](docs/screenshots/approval-confirmation.png)
+
+### Keep tabs on usage and service health
+
+- See [subscription usage and reset times](docs/plan-limits.md) for Claude, Codex, Copilot, and Cursor.
+- Review agent actions and their outcomes in the activity log.
+- Monitor service availability and response times, and track open work on a small work board.
+
+<details>
+<summary><strong>More screenshots</strong></summary>
+
+**Agents**
+
+![Agent roster grouped by team with current tasks and 24-hour status histories](docs/screenshots/agents.png)
+
+**Approvals**
+
+![Approval inbox with pending requests for a merge, a social post, and other actions](docs/screenshots/approvals.png)
+
+**Activity**
+
+![Activity log showing agent actions and their outcomes, with agent and event filters](docs/screenshots/activity.png)
+
+**Infra**
+
+![Infrastructure view showing online and offline services and their response times](docs/screenshots/infra.png)
+
+</details>
 
 ## Quickstart (Docker Compose)
 
