@@ -39,12 +39,14 @@ export interface ApprovalItem {
   body?: string;
   fields?: Record<string, string | number | boolean | null>;
   media?: { url: string; alt?: string }[];
-  state: 'pending' | 'deciding' | 'approved' | 'rejected' | 'failed';
+  state: 'pending' | 'deciding' | 'approved' | 'rejected' | 'failed' | 'expired';
   decisions: ('approve' | 'reject')[];
   sideEffect: SideEffect;
   confirmText?: string;
   result?: string;
   decidedAt?: string;
+  expiresAt?: string;   // a pending item past this is 'expired': nobody decided, and nobody can any more
+  revision?: string;    // fingerprint of the content shown; an approve must send it back
   resettable?: boolean; // deciding for longer than the stale threshold: safe to offer Reset
   claimedAt?: string;   // when a decision took the claim; set while state is 'deciding'
 }

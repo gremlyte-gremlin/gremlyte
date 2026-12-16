@@ -198,7 +198,7 @@ export type ApprovalState = 'pending' | 'approved' | 'rejected' | 'failed';
 export interface IngestApproval {
   externalId: string; title: string; kind: string; level?: ApprovalItem['level']; body?: string;
   fields?: Record<string, string | number | boolean | null>; media: { url: string; alt?: string }[];
-  state: ApprovalState; decisions: ('approve' | 'reject')[]; sideEffect?: SideEffect; confirmText?: string; result?: string; ts?: string;
+  state: ApprovalState; decisions: ('approve' | 'reject')[]; sideEffect?: SideEffect; confirmText?: string; result?: string; ts?: string; expiresAt?: string;
 }
 export function validateApproval(raw: unknown): R<IngestApproval> {
   return wrap(() => {
@@ -243,6 +243,8 @@ export function validateApproval(raw: unknown): R<IngestApproval> {
     return {
       externalId: extId(o, true)!, title: req(o, 'title', 200), kind, level: level as IngestApproval['level'], body: opt(o, 'body', 4000),
       fields, media, state, decisions, sideEffect, confirmText: opt(o, 'confirmText', 200), result: opt(o, 'result', 1000), ts: iso(o, 'ts') ?? iso(o, 'createdAt'),
+      // Strict (an offset is required): guessing a timezone here would move the deadline by hours.
+      expiresAt: o.expiresAt === undefined || o.expiresAt === null ? undefined : limitsDate(o.expiresAt, 'expiresAt'),
     };
   });
 }

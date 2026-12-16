@@ -39,7 +39,8 @@ function dashboardDecide(id, decision, confirmed) {
   const cfg = config.connectors.find(c => c.id === 'own');
   const db = getDb();
   const ctx = { store: { approvals: source => listApprovalItems(db, config.tenant, source) } };
-  return runDecide({ tenant: config.tenant, inst: { cfg, ctx, connector: ingest(cfg, ctx) }, db, log() {} }, `own:${id}`, decision, undefined, confirmed);
+  return runDecide({ tenant: config.tenant, inst: { cfg, ctx, connector: ingest(cfg, ctx) }, db, log() {} }, `own:${id}`, decision, undefined, confirmed,
+    listApprovalItems(db, config.tenant, 'own').find(i => i.id === `own:${id}`)?.revision);
 }
 
 test('MCP serves both 2025 initialize revisions and lists the four tools', async () => {

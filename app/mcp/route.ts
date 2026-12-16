@@ -17,7 +17,8 @@ const string = { type: 'string' };
 const inputs = {
   approval: schema({ externalId: string, title: string, body: string, kind: string,
     fields: { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } },
-    sideEffect: { type: 'string', enum: ['none', 'external', 'irreversible'] }, confirmText: string }, ['title']),
+    sideEffect: { type: 'string', enum: ['none', 'external', 'irreversible'] }, confirmText: string,
+    expiresInMinutes: { type: 'number', minimum: 1, maximum: 43_200, description: 'Give up waiting after this many minutes (max 30 days). Set it when the request goes stale.' } }, ['title']),
   check: schema({ externalId: string }, ['externalId']),
   agent: schema({ externalId: string, name: string, team: string, status: string, task: string, tag: string }, ['name', 'status']),
   activity: schema({ agent: string, action: string, detail: string, status: string, consequential: { type: 'boolean' } }, ['agent', 'action']),
@@ -45,14 +46,16 @@ function makeServer(config: AppConfig, auth: IngestAuth, spendExtraCall: () => b
 
   tool('request_approval', 'Ask a human before an action with real-world effects, such as publishing, sending, deploying, spending, or deleting. Set sideEffect to external or irreversible as appropriate. Wait for a dashboard approval via check_approval before proceeding.',
     'approvals', inputs.approval, raw => {
-      const v = validateApproval({ ...raw, externalId: raw.externalId ?? randomUUID(), state: 'pending' });
+      // Relative on purpose: agents rarely know the current time.
+      const expiresAt = typeof raw.expiresInMinutes === 'number' ? new Date(Date.now() + raw.expiresInMinutes * 60_000).toISOString() : undefined;
+      const v = validateApproval({ ...raw, expiresAt, externalId: raw.externalId ?? randomUUID(), state: 'pending' });
       if (!v.ok) return toolError(v.error);
       const approval = applyApprovalDefaults(v.value, config, auth);
       // Never reuse an approval ID for another action. New requests get new IDs unless explicitly supplied.
       if (!upsertApproval(getDb(), tenantId, connectorId, approval, undefined, true)) {
         return toolError('This externalId already exists. Use check_approval for the original request or choose a new ID for a new action.');
       }
-      return ok({ externalId: approval.externalId, state: 'pending', checkAfterSeconds: 15 },
+      return ok({ externalId: approval.externalId, state: 'pending', checkAfterSeconds: 15, ...(expiresAt && { expiresAt }) },
         `Approval ${approval.externalId} is pending; call check_approval in 15 seconds and do not proceed until approved.`);
     });
   tool('check_approval', 'Check your own approval immediately. Do not proceed unless state is approved; sourceState is not a human decision.',
@@ -62,6 +65,7 @@ function makeServer(config: AppConfig, auth: IngestAuth, spendExtraCall: () => b
       const status = readApprovalStatus(getDb(), tenantId, connectorId, id.value);
       if (!status) return toolError('Approval not found.');
       const message = status.state === 'pending' || status.state === 'deciding' ? 'Still waiting; check again later. Do not proceed.'
+        : status.state === 'expired' ? 'Expired before anyone decided. Do not proceed; if it is still needed, send a new request with current details.'
         : status.state === 'approved' ? 'Approved by the dashboard.' : `${status.state}. Do not proceed.`;
       return ok(status, message);
     });

@@ -159,8 +159,8 @@ export class Hub {
   }
 
   /** Decision flow (docs/connectors.md section 1): see decide.ts. */
-  decide(id: string, decision: 'approve' | 'reject', reason: string | undefined, confirmed: unknown): Promise<DecideOutcome> {
-    return this.withInstance(id, deps => runDecide(deps, id, decision, reason, confirmed));
+  decide(id: string, decision: 'approve' | 'reject', reason: string | undefined, confirmed: unknown, revision: unknown): Promise<DecideOutcome> {
+    return this.withInstance(id, deps => runDecide(deps, id, decision, reason, confirmed, revision));
   }
 
   /** Release an item stuck in `deciding` (session + confirmed only). */

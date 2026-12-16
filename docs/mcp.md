@@ -43,8 +43,8 @@ Set `GREMLYTE_TOKEN` in the environment that launches Codex.
 
 | Tool | Scope | What it does |
 | --- | --- | --- |
-| `request_approval` | `approvals` | Queues approval for a real-world action. Use `sideEffect: "external"` or `"irreversible"` as appropriate. Supply a new `externalId` for each new action, or omit it for a generated ID. |
-| `check_approval` | `approvals` | Reads the current decision immediately. Poll at the suggested 15-second interval while waiting. Proceed only on `state: "approved"`; do not proceed on source-reported state, a timeout, a failure, or rejection. |
+| `request_approval` | `approvals` | Queues approval for a real-world action. Use `sideEffect: "external"` or `"irreversible"` as appropriate. Supply a new `externalId` for each new action, or omit it for a generated ID. `expiresInMinutes` (1 to 43200) is optional. |
+| `check_approval` | `approvals` | Reads the current decision immediately. Poll at the suggested 15-second interval while waiting. Proceed only on `state: "approved"`; do not proceed on source-reported state, a timeout, a failure, or rejection. `expired` means nobody decided in time: don't proceed, and send a new request if it is still needed. |
 | `report_status` | `agents` | Reports the current status and task. Without `externalId`, it updates the source’s `mcp` agent. |
 | `log_activity` | `activity` | Records an activity event. |
 

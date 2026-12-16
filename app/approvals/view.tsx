@@ -11,6 +11,8 @@ import { pauseApprovalsPolling, useApprovals } from '@/lib/use-approvals-count';
 function decisionFailure(status: number, data: { error?: string; state?: string; delivery?: string }, action: string) {
   if (status === 401 || status === 403) return `Could not ${action}: the decision was not sent. Sign in with permission to decide.`;
   if (data.error === 'confirmation required') return `Could not ${action}: the decision was not sent. Review the warning and use Confirm.`;
+  if (data.error === 'content changed') return `Could not ${action}: the request changed after you opened it, so nothing was sent. Review the current version, then decide.`;
+  if (data.state === 'expired') return `Could not ${action}: the request expired, so nothing was sent.`;
   if (data.delivery === 'not-sent') return status === 503
     ? `Could not ${action}: the decision was not sent. Ask an administrator to check the source configuration before retrying.`
     : `Could not ${action}: the source could not be reached and the decision was not sent. Check the source connection and retry.`;
@@ -25,6 +27,7 @@ function confirmedOutcome(state: unknown) {
   if (state === 'approved') return 'Approved.';
   if (state === 'rejected') return 'Rejected.';
   if (state === 'pending') return 'Reset to pending.';
+  if (state === 'expired') return 'Reset. The request has since expired.';
 }
 
 export default function ApprovalsPage() {
@@ -66,7 +69,8 @@ function ApprovalQueue() {
 
   const decide = async (id: string, decision: 'approve' | 'reject' | 'reset', initiator: HTMLButtonElement, o: { reason?: string; confirmed?: boolean } = {}) => {
     if (readOnly || pending.current.has(id)) return;
-    const title = items.find(item => item.id === id)?.title || id;
+    const shown = items.find(item => item.id === id);
+    const title = shown?.title || id;
     const report = (outcome: string, failed = true) => setReceipt({ title, outcome, failed, initiator });
     pending.current.add(id);
     setBusyId(id, true);
@@ -74,7 +78,7 @@ function ApprovalQueue() {
       const res = await fetch(`/api/approvals/${encodeURIComponent(id)}/decide`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision, reason: o.reason || undefined, confirmed: o.confirmed === true }),
+        body: JSON.stringify({ decision, reason: o.reason || undefined, confirmed: o.confirmed === true, revision: shown?.revision }),
       });
       const data = await res.json().catch(() => null);
       const outcome = res.ok && data?.ok === true ? confirmedOutcome(data.state) : undefined;
@@ -112,13 +116,15 @@ function ApprovalQueue() {
       {loaded && !error && items.length === 0 && <p className="text-sm text-good"><span aria-hidden="true">✓ </span>All caught up — nothing waiting on you.</p>}
 
       {requested && !matched && loaded && !error && <div role="status">
-        <Note>This request is no longer in the pending queue. It may already be resolved. <ActionLink href="/approvals/history">Check Approval History</ActionLink>.</Note>
+        <Note>This request is no longer in the pending queue. It may already be resolved or expired. <ActionLink href="/approvals/history">Check Approval History</ActionLink>.</Note>
       </div>}
       <div className="flex flex-col gap-5">
         {items.map(item => (
           <section key={item.id} aria-label={item.title} ref={item.id === requested ? target : undefined}
             tabIndex={item.id === requested ? -1 : undefined}>
+          {/* Keyed by content: if it changes during the confirm step, that step starts over. */}
           <ApprovalCard
+            key={item.revision}
             item={item}
             readOnly={readOnly}
             busy={busy.has(item.id)}

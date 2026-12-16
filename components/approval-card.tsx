@@ -24,6 +24,7 @@ function Outcome({ item }: { item: Approval }) {
   const s = item.state;
   if (s === 'pending') return null;
   if (s === 'deciding') return <div className="text-warn"><span aria-hidden="true">◐ </span>Waiting for the source to confirm. Check its status before retrying.</div>;
+  if (s === 'expired') return <div className="text-warn"><span aria-hidden="true">! </span>Expired {relative(item.expiresAt)}. Nobody decided.</div>;
   return <div className={s === 'approved' ? 'text-good' : 'text-crit'}><span aria-hidden="true">{s === 'approved' ? '✓' : '✕'} </span>{s === 'approved' ? 'Approved' : s === 'failed' ? 'Failed' : 'Rejected'}</div>;
 }
 
@@ -155,6 +156,7 @@ export function ApprovalCard({
 
   return (
     <Frame item={item}>
+      {item.state === 'pending' && item.expiresAt && <p className="text-xs text-ink-muted">Expires {relative(item.expiresAt)}</p>}
       <fieldset disabled={readOnly} className="min-w-0">{actions}</fieldset>
       {busy && <p role="status" className="text-xs text-ink-muted">Waiting for the request to finish. Check the source before retrying if no outcome appears.</p>}
     </Frame>

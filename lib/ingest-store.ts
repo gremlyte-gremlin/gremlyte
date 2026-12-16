@@ -1,4 +1,5 @@
 // SQLite storage for pushed data. Takes a DatabaseSync so tests can use an in-memory DB.
+import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { DECIDING_RESET_MS } from './connectors/merge.ts';
 import { mergeState, readableResult, type IngestAgent, type IngestApproval, type IngestLimits, type PlanLimitsAccount } from './connectors/ingest.ts';
@@ -32,6 +33,7 @@ export function initIngestSchema(db: DatabaseSync) {
       updated_at   TEXT NOT NULL,
       claimed_at   TEXT,
       human_decision TEXT,
+      expires_at   TEXT,
       UNIQUE (tenant_id, source, external_id)
     );
     CREATE INDEX IF NOT EXISTS idx_approvals_state ON approvals(tenant_id, source, state, updated_at);
@@ -73,6 +75,7 @@ export function initIngestSchema(db: DatabaseSync) {
   const cols = db.prepare(`PRAGMA table_info(approvals)`).all();
   if (!cols.some(c => c.name === 'claimed_at')) db.exec(`ALTER TABLE approvals ADD COLUMN claimed_at TEXT`);
   if (!cols.some(c => c.name === 'human_decision')) db.exec(`ALTER TABLE approvals ADD COLUMN human_decision TEXT`);
+  if (!cols.some(c => c.name === 'expires_at')) db.exec(`ALTER TABLE approvals ADD COLUMN expires_at TEXT`);
   // Rows stuck in `deciding` before the column existed: count from their last update, never from the epoch.
   db.exec(`UPDATE approvals SET claimed_at = updated_at WHERE state='deciding' AND claimed_at IS NULL`);
   if (!db.prepare('PRAGMA table_info(plan_limits)').all().some(c => c.name === 'alerted')) {
@@ -95,12 +98,27 @@ export function initIngestSchema(db: DatabaseSync) {
 interface Row {
   source: string; external_id: string; kind: string; title: string; body: string | null; fields: string | null; media: string | null;
   level: string | null; state: string; decisions: string; side_effect: string; confirm_text: string | null; result: string | null;
-  created_at: string; decided_at: string | null; updated_at: string; claimed_at: string | null;
+  created_at: string; decided_at: string | null; updated_at: string; claimed_at: string | null; expires_at: string | null;
 }
 
 const json = <T>(s: string | null, dflt: T): T => { try { return s ? (JSON.parse(s) as T) : dflt; } catch { return dflt; } };
 
-function toItem(r: Row): ApprovalItem {
+/** Expiry is worked out on read, so no job has to run on time. Only an undecided row can expire. */
+const isExpired = (r: { state: string; expires_at: string | null }, nowMs: number) =>
+  r.state === 'pending' && r.expires_at !== null && Date.parse(r.expires_at) <= nowMs;
+
+type Content = Pick<Row, 'kind' | 'title' | 'body' | 'fields' | 'media' | 'level' | 'side_effect' | 'confirm_text'>;
+/** Fingerprint of everything the source wrote that a human decides on. Not the expiry: extending it changes nothing they read. */
+const revisionOf = (r: Content) => createHash('sha256')
+  .update(JSON.stringify([r.kind, r.title, r.body, r.fields, r.media, r.level, r.side_effect, r.confirm_text])).digest('hex').slice(0, 32);
+
+function hasRevision(db: DatabaseSync, tenant: string, source: string, externalId: string, revision: string): boolean {
+  const row = db.prepare('SELECT * FROM approvals WHERE tenant_id=? AND source=? AND external_id=?').get(tenant, source, externalId) as unknown as Row | undefined;
+  return row !== undefined && revisionOf(row) === revision;
+}
+
+function toItem(r: Row, nowMs: number): ApprovalItem {
+  const expired = isExpired(r, nowMs);
   const fields = json<Record<string, string | number | boolean | null>>(r.fields, {});
   // Keep absent values out of the displayed fields.
   for (const k of Object.keys(fields)) if (fields[k] === null) delete fields[k];
@@ -108,10 +126,11 @@ function toItem(r: Row): ApprovalItem {
     id: `${r.source}:${r.external_id}`, source: r.source, ts: r.created_at, title: r.title, kind: r.kind,
     level: (r.level ?? undefined) as ApprovalItem['level'], body: r.body ?? undefined,
     fields: Object.keys(fields).length ? fields : undefined, media: json(r.media, []),
-    state: r.state as ApprovalItem['state'], decisions: json(r.decisions, []),
+    state: expired ? 'expired' : r.state as ApprovalItem['state'], decisions: expired ? [] : json(r.decisions, []),
+    expiresAt: r.expires_at ?? undefined, revision: revisionOf(r),
     sideEffect: r.side_effect as ApprovalItem['sideEffect'], confirmText: r.confirm_text ?? undefined,
     result: readableResult(r.result), decidedAt: r.decided_at ?? undefined, claimedAt: r.claimed_at ?? undefined,
-    resettable: r.state === 'deciding' && Date.now() - Date.parse(r.claimed_at ?? '') > DECIDING_RESET_MS,
+    resettable: r.state === 'deciding' && nowMs - Date.parse(r.claimed_at ?? '') > DECIDING_RESET_MS,
   };
 }
 
@@ -122,14 +141,16 @@ type HumanDecision = {
 };
 
 /** Only the dashboard sets a decision snapshot; reopening a failed row clears it. */
-export function readApprovalStatus(db: DatabaseSync, tenant: string, source: string, externalId: string) {
-  const row = db.prepare('SELECT state, human_decision, updated_at FROM approvals WHERE tenant_id=? AND source=? AND external_id=?')
-    .get(tenant, source, externalId) as { state: ApprovalItem['state']; human_decision: string | null; updated_at: string } | undefined;
+export function readApprovalStatus(db: DatabaseSync, tenant: string, source: string, externalId: string, nowMs = Date.now()) {
+  const row = db.prepare('SELECT state, human_decision, updated_at, expires_at FROM approvals WHERE tenant_id=? AND source=? AND external_id=?')
+    .get(tenant, source, externalId) as { state: ApprovalItem['state']; human_decision: string | null; updated_at: string; expires_at: string | null } | undefined;
   if (!row) return null;
+  const expired = row.expires_at !== null && Date.parse(row.expires_at) <= nowMs;
   const human = json<HumanDecision | null>(row.human_decision, null);
-  const state = human?.state ?? (row.state === 'deciding' ? 'deciding' : 'pending');
+  const state = human?.state ?? (row.state === 'deciding' ? 'deciding' : expired ? 'expired' : 'pending');
   return { externalId, state, decision: human?.decision, result: readableResult(human?.result),
-    decidedAt: human?.decidedAt, updatedAt: row.updated_at, sourceState: row.state !== state ? row.state : undefined };
+    decidedAt: human?.decidedAt, updatedAt: row.updated_at, expiresAt: row.expires_at ?? undefined,
+    sourceState: row.state !== state && !(state === 'expired' && row.state === 'pending') ? row.state : undefined };
 }
 
 /** Missing or unparseable = "just claimed": never release on bad data. */
@@ -140,46 +161,58 @@ export function upsertApproval(db: DatabaseSync, tenant: string, source: string,
   const ex = db.prepare(`SELECT state, claimed_at, updated_at FROM approvals WHERE tenant_id=? AND source=? AND external_id=?`).get(tenant, source, a.externalId) as { state: string; claimed_at: string | null; updated_at: string } | undefined;
   const state = mergeState(ex && { state: ex.state, claimedAtMs: claimedMs(ex.claimed_at ?? ex.updated_at, nowMs) }, a.state, nowMs);
   const decisions = state === 'pending' ? a.decisions : [];
+  // Content is frozen from the moment a decision claims it until the source reopens the request, so what was
+  // approved is what stays on record.
+  const content = ['kind', 'title', 'body', 'fields', 'media', 'level', 'side_effect', 'confirm_text'].map(c => `
+      ${c}=CASE WHEN (approvals.human_decision IS NOT NULL AND NOT (approvals.state='failed' AND excluded.state='pending'))
+        OR (approvals.state='deciding' AND excluded.state<>'pending') THEN approvals.${c} ELSE excluded.${c} END,`).join('');
   const write = db.prepare(`
-    INSERT INTO approvals (tenant_id, source, external_id, kind, title, body, fields, media, level, state, decisions, side_effect, confirm_text, result, created_at, decided_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(tenant_id, source, external_id) ${createOnly ? 'DO NOTHING' : `DO UPDATE SET
-      kind=CASE WHEN approvals.human_decision IS NOT NULL AND NOT (approvals.state='failed' AND excluded.state='pending') THEN approvals.kind ELSE excluded.kind END,
-      title=CASE WHEN approvals.human_decision IS NOT NULL AND NOT (approvals.state='failed' AND excluded.state='pending') THEN approvals.title ELSE excluded.title END,
-      body=CASE WHEN approvals.human_decision IS NOT NULL AND NOT (approvals.state='failed' AND excluded.state='pending') THEN approvals.body ELSE excluded.body END,
-      fields=CASE WHEN approvals.human_decision IS NOT NULL AND NOT (approvals.state='failed' AND excluded.state='pending') THEN approvals.fields ELSE excluded.fields END,
-      media=CASE WHEN approvals.human_decision IS NOT NULL AND NOT (approvals.state='failed' AND excluded.state='pending') THEN approvals.media ELSE excluded.media END,
-      level=CASE WHEN approvals.human_decision IS NOT NULL AND NOT (approvals.state='failed' AND excluded.state='pending') THEN approvals.level ELSE excluded.level END,
-      side_effect=CASE WHEN approvals.human_decision IS NOT NULL AND NOT (approvals.state='failed' AND excluded.state='pending') THEN approvals.side_effect ELSE excluded.side_effect END,
-      confirm_text=CASE WHEN approvals.human_decision IS NOT NULL AND NOT (approvals.state='failed' AND excluded.state='pending') THEN approvals.confirm_text ELSE excluded.confirm_text END,
+    INSERT INTO approvals (tenant_id, source, external_id, kind, title, body, fields, media, level, state, decisions, side_effect, confirm_text, result, created_at, decided_at, updated_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(tenant_id, source, external_id) ${createOnly ? 'DO NOTHING' : `DO UPDATE SET${content}
       state=excluded.state, decisions=excluded.decisions,
       human_decision=CASE WHEN approvals.state='failed' AND excluded.state='pending' THEN NULL ELSE approvals.human_decision END,
       result=COALESCE(excluded.result, approvals.result),
       decided_at=CASE WHEN excluded.state IN ('approved','rejected','failed') THEN COALESCE(approvals.decided_at, excluded.updated_at) ELSE approvals.decided_at END,
       claimed_at=CASE WHEN excluded.state='deciding' THEN COALESCE(approvals.claimed_at, approvals.updated_at) ELSE NULL END,
+      expires_at=COALESCE(excluded.expires_at, approvals.expires_at),
       updated_at=excluded.updated_at`}`)
     .run(tenant, source, a.externalId, a.kind, a.title, a.body ?? null, a.fields ? JSON.stringify(a.fields) : null, JSON.stringify(a.media), a.level ?? null,
-      state, JSON.stringify(decisions), a.sideEffect ?? 'none', a.confirmText ?? null, a.result ?? null, a.ts ?? now, TERMINAL.has(state) ? now : null, now);
+      state, JSON.stringify(decisions), a.sideEffect ?? 'none', a.confirmText ?? null, a.result ?? null, a.ts ?? now, TERMINAL.has(state) ? now : null, now, a.expiresAt ?? null);
   return Number(write.changes) === 1;
 }
 
-/** Open items (pending/deciding) in full plus the 200 most recent decided ones. */
-export function listApprovalItems(db: DatabaseSync, tenant: string, source: string): ApprovalItem[] {
+/** Open items (pending/deciding) in full plus the 200 most recent decided or expired ones. */
+export function listApprovalItems(db: DatabaseSync, tenant: string, source: string, nowMs = Date.now()): ApprovalItem[] {
+  // Stored times are all toISOString(), so they compare as text.
+  const now = new Date(nowMs).toISOString();
+  const open = `(state='deciding' OR (state='pending' AND (expires_at IS NULL OR expires_at > ?)))`;
   // SAFETY: the SELECT reads the full approvals row declared in initIngestSchema.
-  const q = (where: string, limit: number) => db.prepare(`SELECT * FROM approvals WHERE tenant_id=? AND source=? AND ${where} ORDER BY created_at DESC, external_id DESC LIMIT ?`).all(tenant, source, limit) as unknown as Row[];
-  return [...q(`state IN ('pending','deciding')`, 1000), ...q(`state NOT IN ('pending','deciding')`, 200)].map(toItem);
+  const q = (where: string, limit: number) => db.prepare(`SELECT * FROM approvals WHERE tenant_id=? AND source=? AND ${where} ORDER BY created_at DESC, external_id DESC LIMIT ?`).all(tenant, source, now, limit) as unknown as Row[];
+  return [...q(open, 1000), ...q(`NOT ${open}`, 200)].map(r => toItem(r, nowMs));
 }
 
-/** The atomic claim: exactly one caller gets `true` for a pending item, so a double-click fires one upstream call. */
-export function claimApproval(db: DatabaseSync, tenant: string, source: string, externalId: string, nowMs = Date.now()): boolean {
-  const r = db.prepare(`UPDATE approvals SET state='deciding', claimed_at=?, updated_at=? WHERE tenant_id=? AND source=? AND external_id=? AND state='pending'`)
-    .run(new Date(nowMs).toISOString(), new Date(nowMs).toISOString(), tenant, source, externalId);
+/**
+ * The atomic claim: exactly one caller gets `true` for a pending, unexpired item, so a double-click fires one upstream call.
+ * With `revision`, the content must still match it: node:sqlite is synchronous, so no re-post runs between the read and the claim.
+ */
+export function claimApproval(db: DatabaseSync, tenant: string, source: string, externalId: string, nowMs = Date.now(), revision?: string): boolean {
+  const now = new Date(nowMs).toISOString();
+  if (revision !== undefined && !hasRevision(db, tenant, source, externalId, revision)) return false;
+  const r = db.prepare(`UPDATE approvals SET state='deciding', claimed_at=?, updated_at=? WHERE tenant_id=? AND source=? AND external_id=? AND state='pending'
+      AND (expires_at IS NULL OR expires_at > ?)`)
+    .run(now, now, tenant, source, externalId, now);
   return Number(r.changes) === 1;
 }
 
-/** Record the outcome of a claimed decision. `deciding` keeps the claim (outcome unknown); `pending` releases it. */
+/**
+ * Record the outcome of a claimed decision. `deciding` keeps the claim (outcome unknown); `pending` releases it.
+ * With `revision`, returns false and writes nothing if the source closed and replaced the request meanwhile:
+ * a decision only ever covers the content it was made on.
+ */
 export function finishApproval(db: DatabaseSync, tenant: string, source: string, externalId: string, state: 'approved' | 'rejected' | 'failed' | 'deciding' | 'pending', result?: string, nowMs = Date.now(),
-  decision?: HumanDecision['decision']): void {
+  decision?: HumanDecision['decision'], revision?: string): boolean {
+  if (revision !== undefined && !hasRevision(db, tenant, source, externalId, revision)) return false;
   const now = new Date(nowMs).toISOString();
   const human: HumanDecision | undefined = decision && state !== 'pending' && state !== 'deciding' ? {
     decision, state: (state === 'approved' && decision !== 'approve') || (state === 'rejected' && decision !== 'reject') ? 'failed' : state,
@@ -191,6 +224,7 @@ export function finishApproval(db: DatabaseSync, tenant: string, source: string,
                   human_decision=COALESCE(?, human_decision)
               WHERE tenant_id=? AND source=? AND external_id=?`)
     .run(state, result ?? null, state, state, now, state, now, human ? JSON.stringify(human) : null, tenant, source, externalId);
+  return true;
 }
 
 export function upsertIngestAgent(db: DatabaseSync, tenant: string, source: string, a: IngestAgent, nowMs = Date.now()): void {

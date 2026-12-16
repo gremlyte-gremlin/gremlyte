@@ -22,7 +22,7 @@ export default function ApprovalHistoryPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Approval History"
-        subtitle="Everything already decided — approved, rejected, or failed"
+        subtitle="Everything no longer open — approved, rejected, failed, or expired"
         right={<Link href="/approvals" className="text-sm text-ink-muted hover:text-ink">[ ← Back to Approvals ]</Link>}
       />
 

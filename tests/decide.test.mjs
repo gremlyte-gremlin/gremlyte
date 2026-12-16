@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { runDecide, runReset } from '../lib/connectors/decide.ts';
+import { runDecide as decideRevision, runReset } from '../lib/connectors/decide.ts';
 import { NotSentError } from '../lib/connectors/types.ts';
 import { initIngestSchema, upsertApproval, listApprovalItems } from '../lib/ingest-store.ts';
 
+// Approve exactly what the queue shows now; stale revisions are covered in approval-expiry.test.mjs.
+const runDecide = (deps, id, ...rest) => decideRevision(deps, id, ...rest, listApprovalItems(deps.db, 'self', 'social')[0].revision);
 const setup = (decideImpl, sideEffect = 'external') => {
   const db = new DatabaseSync(':memory:');
   initIngestSchema(db);

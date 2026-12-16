@@ -74,12 +74,14 @@ export interface ApprovalItem {
   body?: string;
   fields?: Record<string, string|number|boolean|null>;
   media?: { url: string; alt?: string }[];   // http(s) only
-  state: 'pending'|'deciding'|'approved'|'rejected'|'failed';
+  state: 'pending'|'deciding'|'approved'|'rejected'|'failed'|'expired';
   decisions: ('approve'|'reject')[];         // [] means informational only
   sideEffect: SideEffect;
   confirmText?: string;
   result?: string;
   decidedAt?: string;
+  expiresAt?: string;                        // pending past this reads as 'expired'
+  revision?: string;                         // fingerprint of the content; approve must send it back
 }
 
 export interface DecideResult {
@@ -121,7 +123,7 @@ For OpenClaw subagent status hooks, see the [Gremlyte Agent Status plugin](../pl
 
 ### Side-effect safety, enforced on the server
 
-- Decisions go to `POST /api/approvals/{id}/decide` with `{decision, reason?, confirmed}`.
+- Decisions go to `POST /api/approvals/{id}/decide` with `{decision, reason?, confirmed, revision}`. Approving needs the item's current `revision`; if the content changed since it was shown, the answer is 409 `content changed` and nothing is sent.
 - If `sideEffect !== 'none'` and `confirmed !== true`, the server answers **409** and includes `confirmText`.
 - The state change is atomic: `UPDATE approvals SET state='deciding' WHERE id=? AND state='pending'`. If 0 rows change, the server answers 409. This prevents a double publish.
 - A timeout leaves the item in `deciding`, and a later push from the source resolves it.
@@ -162,7 +164,8 @@ export const FACTORIES = { openclaw, paperclip, 'redis-alerts': redisAlerts, ing
   "status":"completed", "consequential":true }
 // approvals
 { "externalId":"draft-123", "title":"Post: ...", "kind":"social_post", "body":"...",
-  "fields":{"platform":"facebook"}, "decisions":["approve","reject"], "state":"pending" }
+  "fields":{"platform":"facebook"}, "decisions":["approve","reject"], "state":"pending",
+  "expiresAt":"2026-12-16T18:00:00Z" }   // optional
 ```
 
 For a publishing workflow, see the [social-post approvals recipe](recipes/social-post-approvals.md).
@@ -170,6 +173,10 @@ For a publishing workflow, see the [social-post approvals recipe](recipes/social
 ### Approval check-back
 
 Post an approval, then poll `GET /api/ingest/approvals/{externalId}` every 10–30 s, or set a decide webhook. Use the same bearer token with `approvals` enabled. The lookup is scoped to the token’s tenant and source; other rows look exactly like missing rows (404). The response is not cached and includes `externalId`, `state`, `updatedAt`, and dashboard `decision`, `result`, and `decidedAt` when available. `sourceState` may show a different stored source outcome; only a dashboard-confirmed `state: "approved"` authorizes the action. Existing rows without recorded dashboard provenance do not count as human decisions.
+
+**Expiry.** `expiresAt` is optional and needs a timezone (`Z` or an offset). A request nobody decided by then reads as `state: "expired"`, separate from `rejected`, and can no longer be approved or rejected. A decision made in time stands. Re-posting without `expiresAt` keeps the old deadline; re-posting with a later one reopens the request. No webhook is sent on expiry, so poll if you need to react to it.
+
+**Content.** A source may re-post a pending request with new content, but an approval only counts for the version that was on screen. Content is frozen while a decision is in flight and after it is made. If the source closes and replaces a request mid-decision, the decision is not recorded against the new content.
 
 ### Subscription plan limits
 A `limits`-scoped ingest source can post a single report or batch. For example:
