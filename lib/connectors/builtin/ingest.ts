@@ -26,7 +26,7 @@ export const ingest: ConnectorFactory<IngestConfig> = (cfg, ctx: ConnectorCtx): 
   async function decide(_c: ConnectorCtx, item: ApprovalItem, d: 'approve' | 'reject', reason?: string): Promise<DecideResult> {
     if (!tpl) {
       if (cfg.approvals?.requireDecide) throw new NotConfiguredError(cfg.approvals.decideNotice || `connector "${cfg.id}": decisions are not configured`);
-      return { state: d === 'approve' ? 'approved' : 'rejected', result: `Recorded here; "${cfg.id}" has no decide hook configured, so nothing was sent upstream.` };
+      return { state: d === 'approve' ? 'approved' : 'rejected', result: 'The decision is saved for the agent to see the next time it checks.' };
     }
     const externalId = item.id.slice(cfg.id.length + 1);
     const action = d;

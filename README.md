@@ -56,8 +56,10 @@ Approve or reject agent requests from one inbox. Actions with external side effe
 git clone https://github.com/gremlyte-gremlin/gremlyte.git
 cd gremlyte
 cp .env.example .env
-docker compose up -d --build
+docker compose up -d
 ```
+
+This pulls the prebuilt image (amd64 and arm64). To update, run `git pull && docker compose pull && docker compose up -d`. To build from source instead, add `--build` to the `up` command.
 
 Open <http://localhost:3000>. On a fresh install, get the one-time code from `docker compose logs gremlyte` and create the first admin at `/setup`. Existing installs with `DASH_ADMIN_PASSWORD_HASH` import the hash as user `admin` if there are no users. `DASH_SESSION_SECRET` is ignored. Put a TLS reverse proxy in front for anything beyond localhost, and set `DASH_COOKIE_SECURE=true` and `DASH_ALLOWED_HOSTS`. Note that Docker-published ports bypass host firewalls such as ufw: keep `GREMLYTE_BIND=127.0.0.1` when the proxy runs on the same host, otherwise bind to the one interface the proxy uses (or put the proxy on the compose network and publish nothing). See Docker's [packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/) docs.
 

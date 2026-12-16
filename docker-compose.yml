@@ -6,7 +6,9 @@
 # INPUT rules, so "firewall it" alone does not protect 0.0.0.0 (see Docker's DOCKER-USER chain docs).
 services:
   gremlyte:
-    image: gremlyte:latest
+    # Prebuilt for amd64 and arm64. Pin a release with GREMLYTE_VERSION=2.1 in .env.
+    # To run your own source instead: `docker compose up -d --build`.
+    image: ghcr.io/gremlyte-gremlin/gremlyte:${GREMLYTE_VERSION:-latest}
     build:
       context: .
       args:

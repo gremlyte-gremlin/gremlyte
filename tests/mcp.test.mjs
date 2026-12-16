@@ -81,7 +81,7 @@ test('MCP approval round-trip only authorizes after the dashboard confirm gate',
   assert.equal(decided.state, 'approved');
   assert.equal(decided.decision, 'approve');
   assert.ok(decided.decidedAt);
-  assert.match(decided.result, /no decide hook/);
+  assert.equal(decided.result, 'The decision is saved for the agent to see the next time it checks.');
   const replay = await call('request_approval', { externalId, title: 'A different action' });
   assert.equal(replay.isError, true);
 
@@ -93,6 +93,15 @@ test('MCP approval round-trip only authorizes after the dashboard confirm gate',
   assert.equal(sourceOnly.structuredContent.state, 'pending');
   assert.equal(sourceOnly.structuredContent.sourceState, 'approved');
   assert.match(sourceOnly.content[0].text, /do not proceed/i);
+});
+
+test('MCP check-back reports a saved rejection', async () => {
+  const { structuredContent: { externalId } } = await call('request_approval', { title: 'Reject a test action' });
+  assert.equal((await dashboardDecide(externalId, 'reject', true)).status, 200);
+  const { structuredContent: rejected } = await call('check_approval', { externalId });
+  assert.equal(rejected.state, 'rejected');
+  assert.equal(rejected.decision, 'reject');
+  assert.equal(rejected.result, 'The decision is saved for the agent to see the next time it checks.');
 });
 
 test('MCP rejects unauthorized scopes and validates approval input consistently with REST', async () => {

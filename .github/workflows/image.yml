@@ -1,0 +1,33 @@
+# Publishes ghcr.io/gremlyte-gremlin/gremlyte for amd64 and arm64 when a version tag (v1.2.3) is pushed.
+name: Publish image
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    if: github.repository == 'gremlyte-gremlin/gremlyte'
+    uses: docker/github-builder/.github/workflows/build.yml@484676bccc2a2e573625b1b506d935e1224ee334 # v1.21.0
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+      id-token: write # sign the image
+    with:
+      output: image
+      push: true
+      platforms: linux/amd64,linux/arm64
+      build-args: BUILD_TIME=${{ github.event.head_commit.timestamp }}
+      set-meta-labels: true
+      meta-images: ghcr.io/gremlyte-gremlin/gremlyte
+      meta-tags: |
+        type=semver,pattern={{version}}
+        type=semver,pattern={{major}}.{{minor}}
+    secrets:
+      registry-auths: |
+        - registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
