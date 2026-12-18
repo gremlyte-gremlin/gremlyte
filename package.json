@@ -1,6 +1,6 @@
 {
   "name": "gremlyte",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Gremlyte: shed a light on your gremlins. One dashboard for a mixed fleet of AI agents.",
   "license": "AGPL-3.0-only",
   "private": true,

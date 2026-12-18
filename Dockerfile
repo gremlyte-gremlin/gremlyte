@@ -1,5 +1,5 @@
 # Pinned to a specific Node 22 release (node:sqlite needs >= 22.13). Bump deliberately; add a digest (@sha256:...) to pin harder.
-FROM node:22.23.4-slim AS base
+FROM node:22.24.0-slim AS base
 
 FROM base AS deps
 WORKDIR /app
