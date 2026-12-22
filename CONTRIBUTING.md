@@ -14,3 +14,5 @@ npm run build
 Keep pull requests small and focused. Explain what changed and how you verified it, and add regression tests when behavior changes. Build UI with the shared TUI primitives in `components/tui.tsx`; see [AGENTS.md](AGENTS.md) for the design rules and the dev-only `/dev/tui` preview.
 
 By submitting a contribution, you agree to license it under [AGPL-3.0-only](LICENSE). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+Stack: Next.js 16 (App Router), TypeScript, Tailwind v4, `ioredis`, Node's built-in `node:sqlite`. `/api/version` reports the version and, when built with `--build-arg BUILD_TIME=...`, the build time.
