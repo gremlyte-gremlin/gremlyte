@@ -2,7 +2,6 @@
 import type { AppConfig } from '@/lib/connectors/config';
 import { outboundFetch } from './outbound';
 import { redisHealthCheck } from '@/lib/redis';
-import { openClawHealthCheck, ollamaHealthCheck } from '@/lib/openclaw';
 
 import type { ServiceStatus } from './infra-selection';
 export type { ServiceStatus } from './infra-selection';
@@ -23,10 +22,17 @@ async function httpUp(url: string): Promise<boolean> {
   }
 }
 
+async function ollamaHealthCheck(): Promise<boolean | null> {
+  const base = process.env.OLLAMA_BASE_URL?.trim().replace(/\/+$/, '');
+  if (!base) return null;
+  const res = await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
+  await res.body?.cancel();
+  return res.ok;
+}
+
 export async function checkInfra(config: AppConfig): Promise<ServiceStatus[]> {
   const results = await Promise.all([
     probe('builtin:redis', 'Redis', redisHealthCheck),
-    probe('builtin:openclaw', 'OpenClaw', openClawHealthCheck),
     probe('builtin:ollama', 'Ollama', ollamaHealthCheck),
     ...config.infra.map(s => probe(s.id ? `managed:${s.id}` : `config:${s.name.toLowerCase()}`, s.name, () => httpUp(s.url))),
   ]);

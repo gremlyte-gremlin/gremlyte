@@ -90,7 +90,7 @@ function AgentTable({ agents, history, variant, selected, onSelect, onFocusRow, 
       </button>;
     } },
     ...(variant === 'full' ? [
-      { key: 'team', header: 'Team', wideOnly: true, widthClass: 'w-[10%]', render: (a: RosterAgent) => <Clip text={a.team} muted /> },
+      { key: 'team', header: 'Group', wideOnly: true, widthClass: 'w-[10%]', render: (a: RosterAgent) => <Clip text={a.team} muted /> },
       { key: 'role', header: 'Role', wideOnly: true, widthClass: 'w-[14%]', render: (a: RosterAgent) => <Clip text={a.role} /> },
     ] : []),
     { key: 'task', header: 'Task', wideOnly: true, render: a => <Clip text={a.task} /> },
@@ -138,7 +138,7 @@ function AgentInspector({ agent, buckets, activity }: { agent: RosterAgent; buck
       {agent.role && <p className="mb-3 text-sm text-ink-muted">{agent.role}</p>}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
         <dt className="text-ink-muted">status</dt><dd><StatusGlyph status={agent.status} label={statusLabel(agent)} labelLayout="wrap" /></dd>
-        <dt className="text-ink-muted">team</dt><dd className="[overflow-wrap:anywhere]">{agent.team}</dd>
+        <dt className="text-ink-muted">group</dt><dd className="[overflow-wrap:anywhere]">{agent.team}</dd>
         <dt className="text-ink-muted">task</dt><dd className="[overflow-wrap:anywhere]">{agent.task ?? <span className="text-ink-faint">none reported</span>}</dd>
         <dt className="text-ink-muted">signal</dt><dd title={agent.lastSignal}>{relative(agent.lastSignal)}</dd>
         {Open && <><dt className="text-ink-muted">link</dt><dd>{Open}</dd></>}

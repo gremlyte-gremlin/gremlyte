@@ -12,7 +12,8 @@ export const dynamic = 'force-dynamic';
 // The source is whatever connector the bearer token belongs to; the body never names it.
 export async function POST(req: Request, { params }: { params: Promise<{ kind: string }> }) {
   const { kind } = await params;
-  if (!(INGEST_KINDS as readonly string[]).includes(kind)) return Response.json({ error: 'not found' }, { status: 404 });
+  // `tasks` has its own route; an encoded path must not fall through to the approvals branch below.
+  if (kind === 'tasks' || !(INGEST_KINDS as readonly string[]).includes(kind)) return Response.json({ error: 'not found' }, { status: 404 });
 
   const config = getConfig();
   const auth = resolveIngestToken(bearer(req.headers.get('authorization')), config);

@@ -20,6 +20,9 @@ const fill = (t: string, v: Record<string, string>) => t.replace(/\{(id|action|r
 
 export const ingest: ConnectorFactory<IngestConfig> = (cfg, ctx: ConnectorCtx): Connector => {
   const accepts = cfg.accepts ?? DEFAULT_INGEST_KINDS;
+  // A group chosen in Settings wins over what the agent reports. Older rows stored the source name when it was left blank.
+  const group = cfg.origin === 'ui' && cfg.team !== cfg.name ? cfg.team : undefined;
+  const fallback = cfg.team || (cfg.origin === 'ui' ? 'Ungrouped' : cfg.id);
   const store = () => ctx.store ?? (() => { throw new ConnectorError(`connector "${cfg.id}": no ingest store`); })();
   const tpl = cfg.approvals?.decide;
 
@@ -57,7 +60,7 @@ export const ingest: ConnectorFactory<IngestConfig> = (cfg, ctx: ConnectorCtx): 
       agents: accepts.includes('agents') ? {
         async list() {
           const rows: AgentRow[] = await store().agents(cfg.id);
-          return rows.map(a => ({ ...a, team: a.team === cfg.id ? (cfg.team || cfg.id) : a.team, color: a.color ?? cfg.color }));
+          return rows.map(a => ({ ...a, team: group ?? (a.team === cfg.id ? fallback : a.team), color: a.color ?? cfg.color }));
         },
       } : undefined,
       approvals: accepts.includes('approvals') ? {

@@ -40,30 +40,29 @@ export function sourceView(c: ConnectorConfig) {
     id: c.id, kind: c.kind, origin: c.origin, name: typeof c.name === 'string' ? c.name : c.id,
     team: typeof c.team === 'string' ? c.team : undefined, color: c.color,
     preset: typeof c.preset === 'string' ? c.preset : undefined, accepts: ingest.accepts,
-    baseUrl: c.origin === 'ui' && typeof c.baseUrl === 'string' ? c.baseUrl : undefined,
-    agentCount: Array.isArray(c.agents) ? c.agents.length : 0,
-    companyCount: Array.isArray(c.companies) ? c.companies.length : 0,
-    agents: c.origin === 'ui' && Array.isArray(c.agents) ? c.agents.map(a => ({ key: String(a.key), name: String(a.name) })) : undefined,
-    companies: c.origin === 'ui' && Array.isArray(c.companies) ? c.companies.map(company => String(company.id)) : undefined,
-    redisKey: typeof c.redisKey === 'string' ? c.redisKey : undefined,
     callbackUrl: c.origin === 'ui' ? ingest.approvals?.decide?.url : undefined,
     callbackTimeoutSeconds: c.origin === 'ui' && ingest.approvals?.decide ? (ingest.approvals.decide.timeoutMs ?? 5000) / 1000 : undefined,
     hasBearer: !!ingest.approvals?.decide?.bearer,
-    hasToken: Boolean(c.token) || (Array.isArray(c.companies) && c.companies.some(company => Boolean(company.token))),
   };
 }
 export type SourceView = ReturnType<typeof sourceView>;
 
 function getRow(id: string): ConnectorRow {
   const row = getDb().prepare('SELECT id, kind, config_json, secrets_enc FROM connectors WHERE id = ?').get(id) as ConnectorRow | undefined;
-  if (!row) throw new ConfigError('Editable source not found.');
+  if (row?.kind !== 'ingest') throw new ConfigError('Editable source not found.');
   return row;
+}
+
+/** Accents are folded; a name in another script gets a generated ID. Empty when there are no letters or digits. */
+function slug(name: string): string {
+  const id = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return id || (/[\p{L}\p{N}]/u.test(name) ? `agent-${randomBytes(4).toString('hex')}` : '');
 }
 
 function parseSource(input: Record<string, unknown>, prior?: ConnectorRow) {
   const kind = prior?.kind ?? input.kind;
   const name = field(input.name, 'a source name', 64);
-  const id = prior?.id ?? name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const id = prior?.id ?? slug(name);
   if (!id) throw new ConfigError('Use letters or digits in the source name.');
   const old = prior?.secrets_enc ? decryptSecrets(id, prior.secrets_enc) : {};
   const settings: Record<string, unknown> = { name };
@@ -72,7 +71,7 @@ function parseSource(input: Record<string, unknown>, prior?: ConnectorRow) {
     const preset = input.preset ?? 'Custom';
     if (!PRESETS.some(p => p === preset)) throw new ConfigError('Choose a push preset.');
     settings.preset = preset;
-    settings.team = field(input.team, 'a team name', 64, false) || name;
+    settings.team = field(input.team, 'a group name', 64, false) || undefined;
     if (input.color !== undefined && input.color !== '') {
       if (!['number', 'string'].includes(typeof input.color) || !/^[1-6]$/.test(String(input.color))) throw new ConfigError('Choose a color from 1 to 6.');
       settings.color = Number(input.color);
@@ -95,25 +94,6 @@ function parseSource(input: Record<string, unknown>, prior?: ConnectorRow) {
         method: 'POST', url: callback, body: { id: '{id}', action: '{action}', reason: '{reason}' }, timeoutMs,
       } };
     }
-  } else if (kind === 'openclaw' || kind === 'paperclip') {
-    const base = checkedUrl(field(input.baseUrl, 'a base URL', 2048));
-    if (base.search) throw new ConfigError('A base URL cannot contain a query string.');
-    settings.baseUrl = base.href;
-    secrets.token = secret(input.token, kind === 'openclaw' ? 'a gateway token' : 'an API key', old.token);
-    if (kind === 'openclaw') {
-      const lines = field(input.agents, 'agents in key=name format', 4096).split(/\r?\n/).filter(line => line.trim());
-      if (lines.length > 50) throw new ConfigError('Enter at most 50 agents.');
-      settings.agents = lines.map(line => {
-        const [key, ...name] = line.split('=');
-        return { key: key.trim(), name: field(name.join('='), 'each agent name', 100) };
-      });
-    } else {
-      const ids = [...new Set(field(input.companies, 'company UUIDs', 4096).split(/[\s,]+/).map(id => id.toLowerCase()).filter(Boolean))];
-      if (ids.length > 25 || ids.some(id => !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id))) throw new ConfigError('Enter up to 25 valid company UUIDs.');
-      settings.companies = ids.map(id => ({ id }));
-    }
-  } else if (kind === 'redis-alerts') {
-    settings.redisKey = field(input.redisKey, 'a Redis list key', 128);
   }
   const cfg = validateConnector({ ...settings, id, kind }, 0);
   return { id, kind: cfg.kind, settings, secrets };
@@ -122,23 +102,23 @@ function parseSource(input: Record<string, unknown>, prior?: ConnectorRow) {
 export function saveSource(input: Record<string, unknown>, id?: string) {
   const prior = id ? getRow(id) : undefined;
   const cfg = parseSource(input, prior);
-  if (!prior && (cfg.id === 'legacy' || getConfig().connectors.some(c => sameName(c.id, cfg.id)))) {
-    throw new ConfigError(`Connector ID "${cfg.id}" is reserved or already exists.`);
+  const db = getDb();
+  if (!prior && (cfg.id === 'legacy' || getConfig().connectors.some(c => sameName(c.id, cfg.id)) ||
+      db.prepare('SELECT 1 FROM connectors WHERE id = ? COLLATE NOCASE').get(cfg.id))) {
+    throw new ConfigError(`The name "${cfg.settings.name}" is already in use. Choose another.`);
   }
   const data = JSON.stringify(cfg.settings);
   const encrypted = Object.values(cfg.secrets).some(Boolean) ? encryptSecrets(cfg.id, cfg.secrets) : null;
   const now = new Date().toISOString();
-  const db = getDb();
   if (prior) db.prepare('UPDATE connectors SET config_json = ?, secrets_enc = ?, updated_at = ? WHERE id = ?').run(data, encrypted, now, cfg.id);
   else db.prepare('INSERT INTO connectors (id, kind, config_json, secrets_enc, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
     .run(cfg.id, cfg.kind, data, encrypted, now, now);
   reloadConfig();
-  return { id: cfg.id, kind: cfg.kind, token: !prior && cfg.kind === 'ingest' ? cfg.secrets.token : undefined };
+  return { id: cfg.id, kind: cfg.kind, issuedAt: now, token: !prior && cfg.kind === 'ingest' ? cfg.secrets.token : undefined };
 }
 
 export function rotateToken(id: string): string {
   const row = getRow(id);
-  if (row.kind !== 'ingest') throw new ConfigError('Only push sources have a generated token.');
   const old = row.secrets_enc ? decryptSecrets(id, row.secrets_enc) : {};
   const token = randomBytes(32).toString('base64url');
   getDb().prepare('UPDATE connectors SET secrets_enc = ?, updated_at = ? WHERE id = ?')
@@ -148,7 +128,9 @@ export function rotateToken(id: string): string {
 }
 
 export function deleteSource(id: string): void {
-  if (!getDb().prepare('DELETE FROM connectors WHERE id = ?').run(id).changes) throw new ConfigError('Editable source not found.');
+  if (!getDb().prepare("DELETE FROM connectors WHERE id = ? AND kind = 'ingest'").run(id).changes) throw new ConfigError('Editable source not found.');
+  // Or a new agent with the same name would inherit the old one's status.
+  getDb().prepare('DELETE FROM ingest_agents WHERE tenant_id = ? AND source = ?').run(getConfig().tenant, id);
   reloadConfig();
 }
 
@@ -156,7 +138,7 @@ export function saveInfra(input: Record<string, unknown>, id?: string): string {
   const name = field(input.name, 'a service name', 40);
   const url = checkedUrl(field(input.url, 'a service URL', 2048)).href;
   if (getConfig().infra.some(check => (!id || check.id !== id) && sameName(check.name, name)) ||
-      ['redis', 'openclaw', 'ollama'].some(builtIn => sameName(builtIn, name))) throw new ConfigError('A service with that name already exists.');
+      ['redis', 'ollama'].some(builtIn => sameName(builtIn, name))) throw new ConfigError('A service with that name already exists.');
   const db = getDb();
   if (id) {
     if (!db.prepare('UPDATE infra_checks SET name = ?, url = ? WHERE id = ?').run(name, url, id).changes) throw new ConfigError('Editable service not found.');

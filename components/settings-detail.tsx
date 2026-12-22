@@ -6,11 +6,10 @@ import { ActionLink, ActionRow, Btn, BtnLink, DataTable, ErrorNote, FormStack, I
 import { settingsHref, type SettingsTab, type SettingsView } from '@/lib/settings-view';
 
 type Message = { text: string; error?: boolean };
-type Result = { id?: string; token?: string; count?: number; unit?: string; error?: string };
+type Result = { id?: string; token?: string; issuedAt?: string; error?: string };
 
-function actionFailure(tab: SettingsTab, mode: string, action?: FormDataEntryValue) {
+function actionFailure(tab: SettingsTab, mode: string) {
   const name = tab === 'infra' ? 'service' : tab === 'users' ? 'user' : 'source';
-  if (action === 'test') return 'Couldn’t test this source. Check its address and credentials, then try again.';
   const operation = mode === 'rotate' ? 'rotate the token' : mode === 'password' ? 'reset the password'
     : mode === 'disable' || mode === 'enable' ? 'change account access'
       : mode === 'remove' ? `remove this ${name}` : mode === 'add' ? `add the ${name}` : `save this ${name}`;
@@ -54,7 +53,7 @@ export function useSettingsAction(view: View) {
     pending.current = true;
     setBusy(true);
     setNotice(undefined);
-    let failure = actionFailure(view.tab, view.mode, fields.action);
+    let failure = actionFailure(view.tab, view.mode);
     try {
       // A hidden input named "action" masks the form.action DOM property.
       const response = await fetch(form.getAttribute('action')!, {

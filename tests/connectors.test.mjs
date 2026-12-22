@@ -3,55 +3,49 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig, parseConfig, synthesizeConfig, ConfigError } from '../lib/connectors/config.ts';
+import { loadConfig, mergeConfig, parseConfig, synthesizeConfig, ConfigError } from '../lib/connectors/config.ts';
 import { finalizeAgent, bucketHistory, safeHref } from '../lib/connectors/merge.ts';
-import { openclaw } from '../lib/connectors/builtin/openclaw.ts';
-
-const UUID = '11111111-2222-3333-4444-555555555555';
-
-test('env synthesis: no guessed hosts; connectors appear only when their env is set', () => {
-  const none = synthesizeConfig({});
-  assert.deepEqual(none.connectors, [], 'nothing is on by default');
-  assert.deepEqual(synthesizeConfig({ GREMLYTE_ALERTS_KEY: 'alerts:x' }).connectors.map(c => c.id), ['alerts']);
-  assert.ok(none.notices.some(n => /OPENCLAW_BASE_URL/.test(n)));
-  const c = synthesizeConfig({ OPENCLAW_BASE_URL: 'https://gw:1/', OPENCLAW_GATEWAY_TOKEN: 't', OPENCLAW_AGENTS: 'alpha, bravo,bad key', PAPERCLIP_BASE_URL: 'https://pc:2', PAPERCLIP_COMPANY_IDS: `${UUID.toUpperCase()}, ${UUID}`, PAPERCLIP_API_KEY: ' k ' });
-  assert.equal(c.connectors[0].agents.some(a => a.key === 'arr'), false);
-  assert.deepEqual(c.connectors[0].agents.map(a => a.key), ['alpha', 'bravo']);
-  assert.deepEqual(synthesizeConfig({ OPENCLAW_BASE_URL: 'https://gw:1' }).connectors[0].agents, [], 'no built-in roster');
-  assert.equal(c.connectors[0].baseUrl, 'https://gw:1');
-  assert.equal(c.connectors[1].token, 'k');
-  assert.deepEqual(c.connectors[1].companies.map(x => x.id), [UUID]);
-  const noUrl = synthesizeConfig({ PAPERCLIP_COMPANY_IDS: UUID });
-  assert.equal(noUrl.connectors.some(x => x.id === 'paperclip'), false);
-  assert.ok(noUrl.notices.some(n => /PAPERCLIP_BASE_URL/.test(n)));
-});
-
 test('loadConfig reads GREMLYTE_CONFIG (or MC_CONFIG) when the file exists, else synthesizes', () => {
   const f = join(mkdtempSync(join(tmpdir(), 'mc-')), 'c.yaml');
-  writeFileSync(f, 'version: 1\nstaleAfterMin: 5\nconnectors:\n  - id: oc\n    kind: openclaw\n    baseUrl: ${GW}\n    agents:\n      - { key: a, name: A }\n');
-  const cfg = loadConfig({ MC_CONFIG: f, GW: 'https://gw.example:18789' });
+  writeFileSync(f, 'version: 1\nstaleAfterMin: 5\nconnectors:\n  - id: agent\n    kind: ingest\n    token: ${TOKEN}\n');
+  const cfg = loadConfig({ MC_CONFIG: f, TOKEN: 'file-token' });
   assert.equal(cfg.staleAfterMin, 5);
-  assert.equal(cfg.connectors[0].baseUrl, 'https://gw.example:18789');
-  assert.equal(loadConfig({ GREMLYTE_CONFIG: f, GW: 'https://x:1' }).connectors[0].baseUrl, 'https://x:1');
+  assert.equal(cfg.connectors[0].token, 'file-token');
+  assert.equal(loadConfig({ GREMLYTE_CONFIG: f, TOKEN: 'override-token' }).connectors[0].token, 'override-token');
   assert.deepEqual(loadConfig({ MC_CONFIG: f + '.missing' }).connectors, []);
 });
 
 test('${VAR} and ${VAR:-default} substitution; missing var names the connector', () => {
-  const y = (url) => `connectors:\n  - id: gw\n    kind: openclaw\n    baseUrl: ${url}\n    token: \${TOK:-fallback}\n    agents: []\n`;
-  const ok = parseConfig(y('${H}'), { H: 'http://h:1' });
-  assert.equal(ok.connectors[0].baseUrl, 'http://h:1');
-  assert.equal(ok.connectors[0].token, 'fallback');
-  assert.equal(parseConfig(y('${H}'), { H: 'http://h:1', TOK: 'x' }).connectors[0].token, 'x');
-  assert.throws(() => parseConfig(y('${H}'), {}), e => e instanceof ConfigError && /connector "gw"/.test(e.message) && /\bH\b/.test(e.message));
-  assert.throws(() => parseConfig(y('${H}'), { H: '' }), /connector "gw"/);
+  const y = 'connectors:\n  - id: reporter\n    kind: ingest\n    token: ${TOK}\n    team: ${TEAM:-default-team}\n';
+  const ok = parseConfig(y, { TOK: 'test-token' });
+  assert.equal(ok.connectors[0].token, 'test-token');
+  assert.equal(ok.connectors[0].team, 'default-team');
+  assert.equal(parseConfig(y, { TOK: 'x', TEAM: 'Custom' }).connectors[0].team, 'Custom');
+  assert.throws(() => parseConfig(y, {}), e => e instanceof ConfigError && /connector "reporter"/.test(e.message) && /\bTOK\b/.test(e.message));
+  assert.throws(() => parseConfig(y, { TOK: '' }), /connector "reporter"/);
+
 });
 
-test('validation rejects bad ids, kinds, colors, duplicates', () => {
+test('validation rejects bad ids, colors, duplicates', () => {
   const base = (c) => `connectors:\n  - ${c}\n`;
   assert.throws(() => parseConfig(base('{ id: "a b", kind: ingest }'), {}), /id must match/);
-  assert.throws(() => parseConfig(base('{ id: a, kind: nope }'), {}), /kind must be one of/);
   assert.throws(() => parseConfig(base('{ id: a, kind: ingest, color: 9 }'), {}), /color/);
   assert.throws(() => parseConfig('connectors:\n  - { id: a, kind: ingest }\n  - { id: a, kind: ingest }\n', {}), /duplicate/);
+});
+
+test('YAML skips only retired kinds, before reading their secret references', () => {
+  const kinds = ['openclaw', 'paperclip', 'redis-alerts'];
+  const config = parseConfig('connectors:\n  - { id: active, kind: ingest }\n' + kinds.map(kind =>
+    `  - { id: ${kind}, kind: ${kind}, token: "\${OLD_TOKEN}" }\n`).join(''), {});
+  assert.deepEqual(config.connectors.map(c => c.id), ['active']);
+  assert.deepEqual(config.notices, kinds.map(kind => `connector "${kind}": removed kind "${kind}" skipped (YAML)`));
+});
+
+test('a mistyped kind is still an error in YAML and SQLite', () => {
+  assert.throws(() => parseConfig('connectors:\n  - { id: agent, kind: inget }\n', {}), /connector "agent": kind must be "ingest"/);
+  assert.throws(() => mergeConfig(synthesizeConfig({}), [
+    { id: 'agent', kind: 'inget', config_json: '{}', secrets_enc: null },
+  ], []), /connector "agent": kind must be "ingest"/);
 });
 
 test('hub STALE rule + status normalization', () => {
@@ -69,15 +63,6 @@ test('hub STALE rule + status normalization', () => {
   const a = finalizeAgent({ ...row('idle'), color: 9, href: 'javascript:alert(1)', tag: 'x'.repeat(30) }, 15, now);
   assert.equal(a.color, undefined); assert.equal(a.href, undefined); assert.equal(a.tag.length, 12);
   assert.equal(a.historyKey, 's:a');
-});
-
-test('OpenClaw links round-trip the full roster ID without changing legacy history keys', async () => {
-  const cfg = { id: 'gateway', agents: [{ key: 'worker-2', name: 'Worker' }] };
-  const [row] = await openclaw(cfg, { stateStore: { get: async () => null } }).capabilities.agents.list();
-  const agent = finalizeAgent(row, 15);
-  assert.equal(agent.href, '/agents?agent=gateway%3Aworker-2');
-  assert.equal(new URLSearchParams(agent.href.split('?')[1]).get('agent'), agent.id);
-  assert.equal(agent.historyKey, 'worker-2');
 });
 
 test('safeHref, bucketHistory', () => {

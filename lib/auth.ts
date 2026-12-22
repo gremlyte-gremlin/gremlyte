@@ -102,10 +102,10 @@ const PUBLIC = (p: string) => p === '/login' || p === '/api/health' || p === '/a
 const INGEST_PATH = '/api/ingest/';
 
 // DASH_INGEST_TOKEN also opens these legacy POST routes.
-const INGEST_TOKEN_PATHS = ['/api/activity', '/api/agents', '/api/alerts'];
+const INGEST_TOKEN_PATHS = ['/api/activity'];
 export const approvalCheckPath = (pathname: string) => /^\/api\/ingest\/approvals\/[^/]+$/.test(pathname);
 export function ingestTokenAllowed(method: string, pathname: string): boolean {
-  return method === 'GET' ? approvalCheckPath(pathname)
+  return method === 'GET' ? approvalCheckPath(pathname) || pathname === '/api/ingest/tasks'
     : method === 'POST' && (pathname.startsWith(INGEST_PATH) || INGEST_TOKEN_PATHS.includes(pathname));
 }
 

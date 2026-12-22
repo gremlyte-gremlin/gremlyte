@@ -4,12 +4,12 @@ import { AddSources } from '@/components/source-forms';
 import { currentUser } from '@/lib/session';
 import { redirect } from 'next/navigation';
 
-export const metadata: Metadata = { title: 'Connect a source' };
+export const metadata: Metadata = { title: 'Connect an agent' };
 
 export default async function SetupSourcesPage() {
   if ((await currentUser())?.role !== 'admin') redirect('/');
   return <Stack narrow>
-    <PageHeader title="Connect a source (optional)" subtitle="Step 2 of 2 · Add a source now or set one up later in Settings." />
+    <PageHeader title="Connect an agent (optional)" subtitle="Step 2 of 2 · Add an agent now or later in Settings." />
     <AddSources setup />
   </Stack>;
 }

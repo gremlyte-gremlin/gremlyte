@@ -5,15 +5,14 @@ import { claimApproval, finishApproval, readApprovalStatus } from '../ingest-sto
 import type { ConnectorConfig } from './config.ts';
 import { gateDecision } from './ingest.ts';
 import { DECIDING_RESET_MS } from './merge.ts';
-import { ConflictError, ConnectorError, NotConfiguredError, NotSentError, type ApprovalItem, type Connector, type ConnectorCtx } from './types.ts';
+import { ConnectorError, NotConfiguredError, NotSentError, type ApprovalItem, type Connector, type ConnectorCtx } from './types.ts';
 
 export interface DecideOutcome { status: number; body: Record<string, unknown> }
 export interface DecideLog { agent: string; action: string; status: string; detail: string; consequential: boolean; source: string; tenant_id: string; resource_type: string; resource_id: string; reasoning?: string }
 export interface DecideDeps {
   tenant: string;
   inst: { cfg: ConnectorConfig; connector: Connector; ctx: ConnectorCtx };
-  /** The SQLite handle for `ingest` connectors (rows we can claim atomically); null for connectors that own their rows. */
-  db: DatabaseSync | null;
+  db: DatabaseSync;
   log(entry: DecideLog): void;
   now?: number;
 }
@@ -41,7 +40,7 @@ export async function runDecide(deps: DecideDeps, id: string, decision: 'approve
   if (gate) return { status: gate.status, body: gate.body };
   if (decision === 'approve' && item.revision !== undefined && revision !== item.revision) return contentChanged();
   const ext = id.slice(source.length + 1);
-  if (db && !claimApproval(db, tenant, source, ext, deps.now, item.revision)) {
+  if (!claimApproval(db, tenant, source, ext, deps.now, item.revision)) {
     const state = readApprovalStatus(db, tenant, source, ext, deps.now)?.state;
     if (state === 'expired') return { status: 409, body: { error: 'already expired', state } };
     return state === 'pending' ? contentChanged() : { status: 409, body: { error: 'already being decided', state: 'deciding' } };
@@ -55,17 +54,15 @@ export async function runDecide(deps: DecideDeps, id: string, decision: 'approve
   } catch (e) {
     // Nothing was sent, so nothing can fire twice: give the claim back.
     if (e instanceof NotConfiguredError || e instanceof NotSentError) {
-      if (db) finishApproval(db, tenant, source, ext, 'pending', undefined, undefined, undefined, item.revision);
+      finishApproval(db, tenant, source, ext, 'pending', undefined, undefined, undefined, item.revision);
       return { status: e instanceof NotConfiguredError ? 503 : 502, body: { error: e.message, delivery: 'not-sent' } };
     }
-    if (e instanceof ConflictError) return { status: 409, body: { error: e.message } };
     console.error(`[hub] decide ${id}:`, e);
-    if (!db) return { status: 502, body: { error: 'request failed' } };
     // The upstream may or may not have acted: keep the claim so nothing can fire twice.
     state = 'deciding';
     result = 'No confirmed outcome from the source. Check its status before retrying.';
   }
-  const recorded = !db || finishApproval(db, tenant, source, ext, state, result, undefined, decision, item.revision);
+  const recorded = finishApproval(db, tenant, source, ext, state, result, undefined, decision, item.revision);
   try {
     deps.log({
       agent: 'dashboard', action: `approval_${decision}`, status: state === 'failed' ? 'failed' : 'completed',
@@ -83,7 +80,6 @@ export async function runDecide(deps: DecideDeps, id: string, decision: 'approve
 export async function runReset(deps: DecideDeps, id: string, confirmed: unknown): Promise<DecideOutcome> {
   const { inst, db, tenant } = deps;
   const source = inst.cfg.id;
-  if (!db) return { status: 400, body: { error: 'reset is not available for this source' } };
   let item: ApprovalItem | undefined;
   try { item = (await withTimeout(inst.connector.capabilities.approvals!.list!(inst.ctx), listTimeoutMs)).find(a => a.id === id); }
   catch (e) { console.error(`[hub] ${source}:`, e); return { status: 502, body: { error: 'request failed' } }; }

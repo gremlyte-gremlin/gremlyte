@@ -60,13 +60,9 @@ export interface ConnectorCtx {
   tenantId: string;
   instanceId: string;
   fetch: typeof fetch;           // wrapped: default timeout, redirect:'error', no-store
-  secret(name: string): string;  // throws if unset
   log(msg: string): void;
-  stateStore?: { get(key: string): Promise<Record<string, string> | null> };
   /** Rows posted via /api/ingest/*, injected by the hub for `ingest` connectors. */
   store?: IngestStore;
-  /** Redis list access for `redis-alerts`, injected by the hub. `replace` is an atomic compare-and-set (LSET). */
-  alertStore?: { range(key: string, limit: number): Promise<string[]>; replace(key: string, oldRaw: string, newRaw: string): Promise<boolean> };
 }
 
 export interface IngestStore {
@@ -79,10 +75,6 @@ export class ConnectorError extends Error {
   constructor(message: string) { super(message); this.name = 'ConnectorError'; }
 }
 
-/** The decision cannot be taken because the item changed or is gone (hub answers 409). */
-export class ConflictError extends ConnectorError {
-  constructor(message: string) { super(message); this.name = 'ConflictError'; }
-}
 /** The request provably never left (refused / unresolvable host): the hub releases the claim so the item can be retried. */
 export class NotSentError extends ConnectorError {
   constructor(message: string) { super(message); this.name = 'NotSentError'; }
@@ -93,13 +85,11 @@ export class NotConfiguredError extends ConnectorError {
 }
 
 export type AgentRow = Omit<RosterAgent, 'status'> & { rawStatus: string };
-/** `warnings` reports partial failure (e.g. one Paperclip company down) alongside the rows that did load. */
-export type AgentListResult = AgentRow[] | { agents: AgentRow[]; warnings: string[] };
 
 export interface Connector {
   id: string; kind: string;
   capabilities: {
-    agents?:    { list(ctx: ConnectorCtx): Promise<AgentListResult> };
+    agents?:    { list(ctx: ConnectorCtx): Promise<AgentRow[]> };
     activity?:  { list(ctx: ConnectorCtx, o: { limit: number }): Promise<ActivityEvent[]> };
     approvals?: {
       list?(ctx: ConnectorCtx): Promise<ApprovalItem[]>;

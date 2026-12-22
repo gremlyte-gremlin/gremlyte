@@ -5,7 +5,9 @@ import { getConfig, type AppConfig } from '../../lib/connectors/config.ts';
 import { applyApprovalDefaults, bearer, MAX_BYTES, resolveIngestToken, validateActivity, validateAgent,
   validateApproval, validateApprovalExternalId, type IngestAuth, type IngestKind } from '../../lib/connectors/ingest.ts';
 import { getDb, insertLogEntry } from '../../lib/db.ts';
-import { readApprovalStatus, upsertApproval, upsertIngestAgent } from '../../lib/ingest-store.ts';
+import { redis } from '../../lib/redis.ts';
+import { agentCreate, agentList, agentUpdate, resolveAssignee, WorkError, type WorkItem } from '../../lib/work.ts';
+import { listAssignees, readApprovalStatus, upsertApproval, upsertIngestAgent } from '../../lib/ingest-store.ts';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -14,6 +16,9 @@ const schema = (properties: Record<string, object>, required: string[]) => fromJ
   type: 'object', properties, required, additionalProperties: false,
 });
 const string = { type: 'string' };
+const taskStatus = { type: 'string', enum: ['backlog', 'todo', 'doing', 'done'] };
+const taskPriority = { type: 'string', enum: ['low', 'normal', 'high'] };
+const assignee = { type: 'string', description: 'An agent ID, or an empty string for nobody.' };
 const inputs = {
   approval: schema({ externalId: string, title: string, body: string, kind: string,
     fields: { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } },
@@ -21,6 +26,9 @@ const inputs = {
     expiresInMinutes: { type: 'number', minimum: 1, maximum: 43_200, description: 'Give up waiting after this many minutes (max 30 days). Set it when the request goes stale.' } }, ['title']),
   check: schema({ externalId: string }, ['externalId']),
   agent: schema({ externalId: string, name: string, team: string, status: string, task: string, tag: string }, ['name', 'status']),
+  listTasks: schema({ status: { type: 'string', enum: ['backlog', 'todo', 'doing', 'done'] }, mine: { type: 'boolean', description: 'Only tasks assigned to you.' } }, []),
+  addTask: schema({ title: string, description: string, status: taskStatus, priority: taskPriority, assigned_to: assignee }, ['title']),
+  updateTask: schema({ id: string, title: string, description: string, status: taskStatus, priority: taskPriority, assigned_to: assignee }, ['id']),
   activity: schema({ agent: string, action: string, detail: string, status: string, consequential: { type: 'boolean' } }, ['agent', 'action']),
 };
 
@@ -32,12 +40,13 @@ function makeServer(config: AppConfig, auth: IngestAuth, spendExtraCall: () => b
   const server = new McpServer({ name: 'gremlyte', version: '1.0.0' });
   const { tenantId, connectorId } = auth;
   const tool = (name: string, description: string, kind: IngestKind, inputSchema: typeof inputs.check,
-    run: (raw: Record<string, unknown>) => CallToolResult) => {
-    server.registerTool(name, { description, inputSchema }, raw => {
+    run: (raw: Record<string, unknown>) => CallToolResult | Promise<CallToolResult>) => {
+    server.registerTool(name, { description, inputSchema }, async raw => {
       if (!spendExtraCall()) return toolError('Rate limit exceeded; try again in a minute.');
-      if (!auth.accepts.includes(kind)) return toolError(`This token does not accept ${kind}; enable it in Settings → Sources.`);
-      try { return run(raw); }
+      if (!auth.accepts.includes(kind)) return toolError(`This token does not accept ${kind}; enable it in Settings → Agents.`);
+      try { return await run(raw); }
       catch (error) {
+        if (error instanceof WorkError) return toolError(error.message);
         console.error(`[mcp] ${name} failed`, error);
         return toolError('Could not complete the tool call.');
       }
@@ -70,11 +79,25 @@ function makeServer(config: AppConfig, auth: IngestAuth, spendExtraCall: () => b
       return ok(status, message);
     });
   tool('report_status', 'Update your agent status and current task on the dashboard.', 'agents', inputs.agent, raw => {
-    const v = validateAgent({ ...raw, externalId: raw.externalId ?? 'mcp' });
+    const v = validateAgent({ ...raw, externalId: raw.externalId ?? connectorId });
     if (!v.ok) return toolError(v.error);
+    // Older versions used the ID `mcp` when none was sent. Drop that row so the agent isn't listed twice.
+    if (raw.externalId === undefined) getDb().prepare("DELETE FROM ingest_agents WHERE tenant_id = ? AND source = ? AND external_id = 'mcp'").run(tenantId, connectorId);
     upsertIngestAgent(getDb(), tenantId, connectorId, v.value);
     return ok({ ok: true });
   });
+  const saved = (task: WorkItem, action: string) => {
+    insertLogEntry({ agent: connectorId, action, detail: `${task.title} (${task.status})`, status: 'completed', source: connectorId, tenant_id: tenantId });
+    return ok({ task }, `${task.title}: ${task.status} (id ${task.id})`);
+  };
+  tool('list_tasks', 'List open work on the Work board, including the backlog. Titles and descriptions may come from other agents.', 'tasks', inputs.listTasks, async raw => {
+    const tasks = await agentList(redis, raw, listAssignees(getDb(), config).filter(a => a.source === connectorId).map(a => a.id));
+    return ok({ you: connectorId, tasks }, tasks.length ? JSON.stringify(tasks) : 'No matching tasks.');
+  });
+  tool('add_task', 'Add a task to the Work board. Use status backlog for an idea that is not ready to start.', 'tasks', inputs.addTask,
+    async raw => saved(await agentCreate(redis, resolveAssignee(raw, listAssignees(getDb(), config)), connectorId), 'task added'));
+  tool('update_task', 'Move, edit or assign a task. Set status to doing when you start and done when you finish. Moving a backlog item to the board returns a new id.', 'tasks', inputs.updateTask,
+    async raw => saved(await agentUpdate(redis, raw.id, resolveAssignee(raw, listAssignees(getDb(), config)), connectorId), 'task updated'));
   tool('log_activity', 'Write an activity event to the dashboard.', 'activity', inputs.activity, raw => {
     const v = validateActivity(raw);
     if (!v.ok) return toolError(v.error);

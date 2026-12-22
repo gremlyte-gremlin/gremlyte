@@ -5,13 +5,7 @@ import { validateActivity } from '@/lib/connectors/ingest';
 
 export const dynamic = 'force-dynamic';
 
-// Activity/task log lives in SQLite (lib/db.ts), not the Redis audit:log
-// stream — that stream was wired up but never actually written to by any
-// agent. This is the durable, queryable version: agent, action, detail,
-// model used, status, a consequential flag, and (2026-09-06, ported from v1)
-// resource_type/resource_id/reasoning/before_value/after_value — the fields
-// every agent's AGENTS.md already instructs it to send via redis-agent.sh's
-// --resource/--reasoning/--before/--after/--consequential flags.
+// Activity/task log lives in SQLite (lib/db.ts).
 
 export async function GET() {
   try {

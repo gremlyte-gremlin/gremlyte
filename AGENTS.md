@@ -44,15 +44,14 @@ Run lint, test and build before you call anything done.
 - **Time formatting:** one helper.
 - **Agent model:** `RosterAgent` in `lib/connectors/types.ts`.
   - `/api/roster` is the only roster endpoint.
-  - The legacy routes are thin wrappers that keep their old response shape. Don't add logic to them.
-  - Agent ids have the form `${source}:${externalId}`. History keys of legacy sources stay exactly as they are.
+  - Agent ids have the form `${source}:${externalId}`.
 
 ## Connectors (`lib/connectors`)
 
-- **Kinds:** openclaw, paperclip, redis-alerts and ingest. The registry is static, with no plugin loader and no dynamic import.
+- **Kind:** `ingest` only. The registry is static, with no plugin loader and no dynamic import.
 - **No IO imports:** `types.ts` and `builtin/*` must not import next, lib/db or lib/redis. All IO goes through `ConnectorCtx`.
 - **Config and secrets:**
-  - Config comes from `gremlyte.config.yaml` (path in `GREMLYTE_CONFIG`). If that file is missing, it is synthesized from env.
+  - Create agent keys in Settings → Agents. Operator-managed ingest connectors in `gremlyte.config.yaml` (path in `GREMLYTE_CONFIG`) are read-only in Settings.
   - Secrets are written as `${ENV}` references.
   - No IP addresses or hostnames in code.
   - Never disable TLS globally. Use `NODE_EXTRA_CA_CERTS` instead.
@@ -74,7 +73,7 @@ Run lint, test and build before you call anything done.
 
 ## Security
 
-Auth lives in `proxy.ts` and `lib/auth.ts`, and it fails closed. Connector tokens only open ingest POST routes, the scoped approval check-back GET, and `/mcp`. The legacy ingest token also has the explicit compatibility routes in `lib/auth.ts`.
+Auth lives in `proxy.ts` and `lib/auth.ts`, and it fails closed. Connector tokens only open ingest POST routes, the scoped approval check-back GET, `GET /api/ingest/tasks`, and `/mcp`. The legacy ingest token also allows `POST /api/activity`.
 
 For new routes:
 - Protect them with a session by default.
@@ -83,4 +82,4 @@ For new routes:
 
 ## Naming
 
-The product is **Gremlyte**, and its mascot is **the Gremlet**. Don't bring back "Mission Control" in the UI, the docs or new identifiers. Legacy database filenames are retained only for compatibility. See the [OpenClaw status plugin](plugins/gremlyte-agent-status/README.md) for its current ID and upgrade instructions.
+The product is **Gremlyte**, and its mascot is **the Gremlet**. Don't bring back "Mission Control" in the UI, the docs or new identifiers. Legacy database filenames are retained only for compatibility.

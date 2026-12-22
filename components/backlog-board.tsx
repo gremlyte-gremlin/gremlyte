@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { DndContext, type DragEndEvent, PointerSensor, closestCenter, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { usePollState } from '@/lib/use-poll';
 import { BACKLOG_CATEGORIES, BACKLOG_STATUSES, type BacklogItem } from '@/lib/backlog';
 import { ActionRow, Btn, ErrorNote, Facts, Field, FilterTabs, InlineConfirm, Note, Panel, SelectField, Spinner, StatusGlyph, TextField } from '@/components/tui';
 
@@ -46,6 +47,7 @@ export function BacklogBoard({ onCount, onPromoted, readOnly = false }: { readOn
   const [filter, setFilter] = useState('all');
   const [selection, setSelection] = useState<Selection>();
   const [draft, setDraft] = useState(emptyDraft);
+  const [original, setOriginal] = useState(emptyDraft);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -79,6 +81,14 @@ export function BacklogBoard({ onCount, onPromoted, readOnly = false }: { readOn
     return () => { clearTimeout(start); controller.abort(); };
   }, [refresh]);
   useEffect(() => { if (loaded) onCount?.(items.length); }, [items.length, loaded, onCount]);
+
+  // Agents change the backlog too, so keep it current. A poll that lands during a write is dropped; the next one catches up.
+  const polled = usePollState<BacklogItem[]>('/api/backlog', 10_000).data;
+  const [seen, setSeen] = useState(polled);
+  if (polled !== seen) {
+    setSeen(polled);
+    if (!busy && Array.isArray(polled)) { setItems(polled); setLoaded(true); setLoadFailed(false); }
+  }
 
   const selected = items.find(i => i.id === selection?.id);
   const idx = selected ? items.indexOf(selected) : -1;
@@ -121,7 +131,10 @@ export function BacklogBoard({ onCount, onPromoted, readOnly = false }: { readOn
   const save = async () => {
     if (!selection || !draft.title.trim()) return;
     const { id } = selection;
-    if (await mutate(id ? 'PUT' : 'POST', id ? { ...draft, id } : draft,
+    // Send only what was edited, so saving can't undo a change an agent made meanwhile.
+    const changed = Object.fromEntries((['title', 'description', 'category', 'status'] as const)
+      .filter(key => draft[key] !== original[key]).map(key => [key, draft[key]]));
+    if (await mutate(id ? 'PUT' : 'POST', id ? { ...changed, id } : draft,
       id ? 'Could not save this backlog item. Your edits are still here; try again.'
         : 'Could not confirm the backlog item was added. Check the backlog before trying again.', () => {})) {
       select(id ? { id, mode: 'read' } : undefined, true);
@@ -131,18 +144,13 @@ export function BacklogBoard({ onCount, onPromoted, readOnly = false }: { readOn
   };
 
   const promote = (item: BacklogItem) => void write(async () => {
-    const res = await send('/api/tasks', 'POST', { title: item.title, description: item.description, priority: 'normal', status: 'todo' });
+    const res = await send('/api/backlog', 'PUT', { id: item.id, promote: true });
+    if (res.status === 409) { setError('This item was already moved to the board or finished. The list is now up to date.'); void refresh(); return; }
     if (!res.ok) throw new Error();
     onPromoted?.();
-    try {
-      const update = await send('/api/backlog', 'PUT', { id: item.id, status: 'in-progress' });
-      if (!update.ok) throw new Error();
-      setItems(prev => prev.map(i => i.id === item.id ? { ...i, status: 'in-progress' } : i));
-      setNotice('Moved to the Active board.');
-    } catch {
-      setError('Task created, but the backlog status could not be updated. Do not create it again; set the backlog status to In progress.');
-    }
-  }, 'Could not confirm the task was created. Check the Active board before trying again.');
+    setItems(prev => prev.map(i => i.id === item.id ? { ...i, status: 'in-progress' } : i));
+    setNotice('Moved to the Active board.');
+  }, 'Could not confirm the move. Check the Active board before trying again.');
 
   const remove = (item: BacklogItem) => void mutate('DELETE', { id: item.id },
     'Could not confirm deletion. Check the backlog before trying again.', () => {
@@ -188,7 +196,7 @@ export function BacklogBoard({ onCount, onPromoted, readOnly = false }: { readOn
         onKeyDown={e => { if (e.key === 'Escape' && !e.defaultPrevented && !busy) { e.preventDefault(); select(undefined, true); } }}>
         {selected && <h3 className="[overflow-wrap:anywhere]">{selected.title}</h3>}
         {selection.mode === 'edit' && !readOnly ? <>
-          <Field label="Title" value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} />
+          <Field label="Title" maxLength={200} value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} />
           <TextField label="Description (optional)" value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} rows={3} />
           <SelectField label="Category" options={categoryOptions} value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value })} />
           <SelectField label="Status" options={statusOptions} value={draft.status} onChange={e => setDraft({ ...draft, status: e.target.value })} />
@@ -203,7 +211,7 @@ export function BacklogBoard({ onCount, onPromoted, readOnly = false }: { readOn
             {!readOnly && <>
               <fieldset disabled={busy}><legend>Item actions</legend><ActionRow>
                 {selected.status === 'backlog' && <Btn tone="accent" onClick={() => promote(selected)}>Move to Active board</Btn>}
-                <Btn touch onClick={() => { setDraft(selected); select({ id: selected.id, mode: 'edit' }); }}>Edit</Btn>
+                <Btn touch onClick={() => { setDraft(selected); setOriginal(selected); select({ id: selected.id, mode: 'edit' }); }}>Edit</Btn>
                 <Btn tone="crit" onClick={() => select({ id: selected.id, mode: 'delete' })}>Delete</Btn>
               </ActionRow></fieldset>
               <fieldset disabled={busy}><legend>Priority order</legend><ActionRow>

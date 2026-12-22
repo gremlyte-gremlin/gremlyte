@@ -14,7 +14,7 @@ export default async function SetupPage({ searchParams }: { searchParams: Promis
   const fieldError = (name: string) => field === name ? error : undefined;
   return (
     <Stack narrow>
-      <PageHeader title="Create the first admin" subtitle="Step 1 of 2 · Create your admin account. Connecting a source comes next and is optional." />
+      <PageHeader title="Create the first admin" subtitle="Step 1 of 2 · Create your admin account. Connecting an agent comes next and is optional." />
       <Disclosure title="Where to find the setup code">
         <Note>From the directory with your Compose file, run <code>docker compose logs gremlyte</code> and look for the first-run setup message. On a hosted install, ask whoever runs the server for the one-time code. Keep it private.</Note>
       </Disclosure>

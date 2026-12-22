@@ -15,7 +15,7 @@ delete process.env.GREMLYTE_SECRET_KEY;
 process.env.GREMLYTE_CONFIG = join(dir, 'gremlyte.config.yaml');
 process.env.GREMLYTE_INFRA = 'Power=http://power.test/health';
 writeFileSync(process.env.GREMLYTE_CONFIG, `connectors:
-  - { id: FromFile, kind: redis-alerts, redisKey: alerts:test }
+  - { id: FromFile, kind: ingest, token: file-test-token }
 infra:
   - { name: File service, url: 'http://file.test/health' }
 `);
@@ -53,15 +53,44 @@ test('connector key file and AES-GCM round trip, wrong key, changed record id an
   assert.ok(existsSync(path));
 });
 
+test('SQLite retains retired connector rows byte-for-byte and the server logs their removal from config', t => {
+  const kinds = ['openclaw', 'paperclip', 'redis-alerts'];
+  const insert = db.prepare('INSERT INTO connectors VALUES (?, ?, ?, ?, ?, ?)');
+  for (const kind of kinds) insert.run(kind, kind, '{}', 'old-encrypted-secret', 'created', 'updated');
+  const rows = () => db.prepare('SELECT * FROM connectors ORDER BY id').all();
+  const before = rows();
+  const yaml = readFileSync(process.env.GREMLYTE_CONFIG, 'utf8');
+  writeFileSync(process.env.GREMLYTE_CONFIG, yaml.replace('infra:', '  - { id: OldYaml, kind: redis-alerts }\ninfra:'));
+  const warn = t.mock.method(console, 'warn', () => {});
+  const push = { kind: 'ingest', name: 'Paperclip', agents: 'on' };
+  try {
+    reloadConfig();
+    assert.deepEqual(getConfig().connectors.map(c => c.id), ['FromFile']);
+    assert.ok(warn.mock.calls.some(call => call.arguments.join(' ').includes('removed kind "redis-alerts" skipped (YAML)')));
+    for (const kind of kinds) {
+      assert.ok(warn.mock.calls.some(call => call.arguments.join(' ').includes(`removed kind "${kind}" skipped (SQLite)`)));
+    }
+    assert.throws(() => saveSource(push), /already in use/);
+    assert.throws(() => saveSource(push, 'paperclip'), /not found/);
+    assert.throws(() => rotateToken('paperclip'), /not found/);
+    assert.throws(() => deleteSource('paperclip'), /not found/);
+    assert.deepEqual(rows(), before);
+  } finally {
+    for (const kind of kinds) db.prepare('DELETE FROM connectors WHERE id = ?').run(kind);
+    writeFileSync(process.env.GREMLYTE_CONFIG, yaml);
+    reloadConfig();
+  }
+});
+
 test('merge origins, source and infra collisions, reload, redaction, rotation and deletion', () => {
   const start = getConfig();
   const push = { kind: 'ingest', name: 'My Agent', preset: 'Pi', team: 'Tools', color: '6', agents: 'on', approvals: 'on',
     callbackUrl: 'http://service.test/decide/{id}/{action}', callbackBearer: 'test-callback-key' };
-  assert.throws(() => saveSource({ ...push, name: 'FromFile' }), /already exists/);
+  assert.throws(() => saveSource({ ...push, name: 'FromFile' }), /already in use/);
   const created = saveSource(push);
   assert.equal(created.id, 'my-agent');
   assert.match(created.token, /^[\w-]{43}$/);
-  assert.throws(() => saveSource(push), /already exists/);
+  assert.throws(() => saveSource(push), /already in use/);
   const next = getConfig();
   assert.notEqual(next, start);
   assert.deepEqual(next.connectors.map(c => [c.id, c.origin]), [['FromFile', 'file'], ['my-agent', 'ui']]);
@@ -94,7 +123,7 @@ test('merge origins, source and infra collisions, reload, redaction, rotation an
 
 test('a UI-managed source inherits existing approvals without changing the rollback table', () => {
   const input = { kind: 'ingest', name: 'social', approvals: 'on' };
-  assert.throws(() => saveSource({ ...input, name: 'legacy' }), /reserved/);
+  assert.throws(() => saveSource({ ...input, name: 'legacy' }), /already in use/);
   const source = saveSource(input);
   try {
     assert.equal(source.id, 'social');

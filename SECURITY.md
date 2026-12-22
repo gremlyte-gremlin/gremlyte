@@ -2,7 +2,7 @@
 
 Report vulnerabilities privately by email to [grem-security@gremlyte.com](mailto:grem-security@gremlyte.com), or through GitHub's **Report a vulnerability** button on the repository's Security tab. Do not open a public issue, pull request, or discussion for a vulnerability. Include the affected version, component, impact, and enough detail to reproduce it. Redact credentials, personal data, and other secrets.
 
-This policy covers the Gremlyte app and API, the plan-limits reporter, and the bundled OpenClaw status plugin. Only the latest Gremlyte release receives security fixes.
+This policy covers the Gremlyte app, its API, and the plan-limits reporter. Only the latest Gremlyte release receives security fixes.
 
 ## What to expect
 

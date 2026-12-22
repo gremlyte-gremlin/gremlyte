@@ -7,37 +7,28 @@ import { decryptSecrets } from '../connector-secrets.ts';
 import { outboundUrl } from '../outbound.ts';
 import { DEFAULT_INGEST_KINDS, INGEST_KINDS as INGEST_ACCEPTS } from './ingest.ts';
 
-export const KINDS = ['openclaw', 'paperclip', 'redis-alerts', 'ingest'] as const;
+const REMOVED_KINDS = new Set(['openclaw', 'paperclip', 'redis-alerts']);
 export { INGEST_ACCEPTS };
 export type Color = 1 | 2 | 3 | 4 | 5 | 6;
 
-export interface OpenClawAgentCfg { key: string; name: string; role?: string; tag?: string; emoji?: string; accent?: string }
 export type Origin = 'file' | 'env' | 'ui';
 export interface ConnectorConfig {
   origin?: Origin;
   id: string; kind: string; team?: string; color?: Color; capabilities?: string[];
   [k: string]: unknown;
 }
-export interface OpenClawConfig extends ConnectorConfig {
-  baseUrl: string; token?: string; statusSource?: string; agents: OpenClawAgentCfg[];
-}
-export interface PaperclipCompanyCfg { id: string; team?: string; color?: Color; token?: string }
-export interface PaperclipConfig extends ConnectorConfig {
-  baseUrl: string; token?: string; companies: PaperclipCompanyCfg[];
-}
 export interface DecideTemplate { method: 'POST' | 'PUT' | 'PATCH'; url: string; bearer?: string; body?: Record<string, string>; timeoutMs?: number }
 export interface IngestConfig extends ConnectorConfig {
   token?: string; accepts: (typeof INGEST_ACCEPTS)[number][];
   approvals?: { defaultSideEffect?: 'none' | 'external' | 'irreversible'; confirmText?: string; decide?: DecideTemplate; requireDecide?: boolean; decideNotice?: string };
 }
-export interface RedisAlertsConfig extends ConnectorConfig { redisKey: string }
 /** A service shown on the Infra page: up = the URL answers below 400 within 5s. */
 export interface InfraCheck { id?: string; name: string; url: string; origin?: Origin }
 export interface AppConfig {
   version: 1; tenant: string; staleAfterMin: number;
   connectors: ConnectorConfig[];
   infra: InfraCheck[];
-  /** Human-readable notes about connectors that were left out because their settings are missing. */
+  /** Human-readable notes about skipped configuration entries. */
   notices: string[];
 }
 
@@ -100,61 +91,31 @@ export function validateConnector(raw: unknown, index: number): ConnectorConfig 
   const id = raw.id;
   if (typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) throw new ConfigError(`connectors[${index}]: id must match [A-Za-z0-9_-]{1,64}`);
   const owner = `connector "${id}"`;
-  if (typeof raw.kind !== 'string' || !(KINDS as readonly string[]).includes(raw.kind)) {
-    throw new ConfigError(`${owner}: kind must be one of ${KINDS.join(', ')}`);
-  }
+  if (raw.kind !== 'ingest') throw new ConfigError(`${owner}: kind must be "ingest"`);
   if (raw.team !== undefined && !str(raw.team)) throw new ConfigError(`${owner}: team must be a non-empty string`);
   if (raw.capabilities !== undefined && !(Array.isArray(raw.capabilities) && raw.capabilities.every(c => typeof c === 'string'))) {
     throw new ConfigError(`${owner}: capabilities must be a list of strings`);
   }
   const base = { ...raw, id, kind: raw.kind, color: color(raw.color, owner) } as ConnectorConfig;
 
-  if (raw.kind === 'openclaw') {
-    base.baseUrl = url(raw.baseUrl, owner, 'baseUrl');
-    if (raw.token !== undefined && typeof raw.token !== 'string') throw new ConfigError(`${owner}: token must be a string`);
-    if (!Array.isArray(raw.agents)) throw new ConfigError(`${owner}: agents must be a list`);
-    const keys = new Set<string>();
-    base.agents = raw.agents.map((a, i): OpenClawAgentCfg => {
-      if (!isObj(a) || typeof a.key !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(a.key) || !str(a.name)) {
-        throw new ConfigError(`${owner}: agents[${i}] needs a key ([A-Za-z0-9_-]) and a name`);
-      }
-      if (keys.has(a.key)) throw new ConfigError(`${owner}: duplicate agent key "${a.key}"`);
-      keys.add(a.key);
-      const opt = (f: string) => (typeof a[f] === 'string' ? (a[f] as string) : undefined);
-      return { key: a.key, name: a.name as string, role: opt('role'), tag: opt('tag')?.slice(0, 12), emoji: opt('emoji'), accent: opt('accent') };
-    });
-  } else if (raw.kind === 'paperclip') {
-    base.baseUrl = url(raw.baseUrl, owner, 'baseUrl');
-    if (raw.token !== undefined && typeof raw.token !== 'string') throw new ConfigError(`${owner}: token must be a string`);
-    if (!Array.isArray(raw.companies)) throw new ConfigError(`${owner}: companies must be a list`);
-    base.companies = raw.companies.map((c, i): PaperclipCompanyCfg => {
-      if (!isObj(c) || !str(c.id)) throw new ConfigError(`${owner}: companies[${i}] needs an id`);
-      return { id: (c.id as string).trim().toLowerCase(), team: typeof c.team === 'string' ? c.team : undefined, color: color(c.color, owner), token: typeof c.token === 'string' ? c.token : undefined };
-    });
-  } else if (raw.kind === 'redis-alerts') {
-    const key = raw.redisKey;
-    if (typeof key !== 'string' || !/^[\w:.-]{1,128}$/.test(key)) throw new ConfigError(`${owner}: redisKey must match [A-Za-z0-9_:.-]`);
-    base.redisKey = key;
-  } else if (raw.kind === 'ingest') {
-    if (raw.token !== undefined && typeof raw.token !== 'string') throw new ConfigError(`${owner}: token must be a string`);
-    const accepts = raw.accepts ?? [...DEFAULT_INGEST_KINDS];
-    if (!Array.isArray(accepts) || !accepts.length || !accepts.every(a => (INGEST_ACCEPTS as readonly string[]).includes(a))) {
-      throw new ConfigError(`${owner}: accepts must be a list of ${INGEST_ACCEPTS.join(', ')}`);
-    }
-    base.accepts = accepts;
-    if (raw.approvals !== undefined) {
-      const a = raw.approvals;
-      if (!isObj(a)) throw new ConfigError(`${owner}: approvals must be a mapping`);
-      if (a.defaultSideEffect !== undefined && !['none', 'external', 'irreversible'].includes(a.defaultSideEffect as string)) throw new ConfigError(`${owner}: approvals.defaultSideEffect must be none, external or irreversible`);
-      if (a.decide !== undefined) {
-        const d = a.decide;
-        if (!isObj(d)) throw new ConfigError(`${owner}: approvals.decide must be a mapping`);
-        if (d.method !== undefined && !['POST', 'PUT', 'PATCH'].includes(d.method as string)) throw new ConfigError(`${owner}: approvals.decide.method must be POST, PUT or PATCH`);
-        // Decide URLs come from config only (never from payloads): validate the template with placeholders filled.
-        url(String(d.url).replace(/\{(id|action)\}/g, 'x'), owner, 'approvals.decide.url');
-        if (d.body !== undefined && !(isObj(d.body) && Object.values(d.body).every(v => typeof v === 'string'))) throw new ConfigError(`${owner}: approvals.decide.body must map names to strings`);
-        if (d.timeoutMs !== undefined && !(typeof d.timeoutMs === 'number' && d.timeoutMs > 0 && d.timeoutMs <= 600_000)) throw new ConfigError(`${owner}: approvals.decide.timeoutMs must be 1-600000`);
-      }
+  if (raw.token !== undefined && typeof raw.token !== 'string') throw new ConfigError(`${owner}: token must be a string`);
+  const accepts = raw.accepts ?? [...DEFAULT_INGEST_KINDS];
+  if (!Array.isArray(accepts) || !accepts.length || !accepts.every(a => (INGEST_ACCEPTS as readonly string[]).includes(a))) {
+    throw new ConfigError(`${owner}: accepts must be a list of ${INGEST_ACCEPTS.join(', ')}`);
+  }
+  base.accepts = accepts;
+  if (raw.approvals !== undefined) {
+    const a = raw.approvals;
+    if (!isObj(a)) throw new ConfigError(`${owner}: approvals must be a mapping`);
+    if (a.defaultSideEffect !== undefined && !['none', 'external', 'irreversible'].includes(a.defaultSideEffect as string)) throw new ConfigError(`${owner}: approvals.defaultSideEffect must be none, external or irreversible`);
+    if (a.decide !== undefined) {
+      const d = a.decide;
+      if (!isObj(d)) throw new ConfigError(`${owner}: approvals.decide must be a mapping`);
+      if (d.method !== undefined && !['POST', 'PUT', 'PATCH'].includes(d.method as string)) throw new ConfigError(`${owner}: approvals.decide.method must be POST, PUT or PATCH`);
+      // Decide URLs come from config only (never from payloads): validate the template with placeholders filled.
+      url(String(d.url).replace(/\{(id|action)\}/g, 'x'), owner, 'approvals.decide.url');
+      if (d.body !== undefined && !(isObj(d.body) && Object.values(d.body).every(v => typeof v === 'string'))) throw new ConfigError(`${owner}: approvals.decide.body must map names to strings`);
+      if (d.timeoutMs !== undefined && !(typeof d.timeoutMs === 'number' && d.timeoutMs > 0 && d.timeoutMs <= 600_000)) throw new ConfigError(`${owner}: approvals.decide.timeoutMs must be 1-600000`);
     }
   }
   return base;
@@ -170,12 +131,18 @@ export function parseConfig(text: string, env: Env = process.env): AppConfig {
   if (!Array.isArray(rawConnectors)) throw new ConfigError('config: connectors must be a list');
 
   const seen = new Set<string>();
-  const connectors = rawConnectors.map((c, i) => {
-    const owner = isObj(c) && typeof c.id === 'string' ? `connector "${c.id}"` : `connectors[${i}]`;
+  const notices: string[] = [];
+  const connectors = rawConnectors.flatMap((c, i) => {
+    const owner = isObj(c) && typeof c.id === 'string' ? `connector ${JSON.stringify(c.id)}` : `connectors[${i}]`;
+    const kind = isObj(c) ? substitute(c.kind, env, owner, 'kind') : undefined;
+    if (typeof kind === 'string' && REMOVED_KINDS.has(kind)) {
+      notices.push(`${owner}: removed kind "${kind}" skipped (YAML)`);
+      return [];
+    }
     const v = validateConnector(substitute(c, env, owner), i);
     if (seen.has(v.id)) throw new ConfigError(`duplicate connector id "${v.id}"`);
     seen.add(v.id);
-    return v;
+    return [v];
   });
   const tokens = new Set<string>();
   for (const c of connectors) {
@@ -190,48 +157,14 @@ export function parseConfig(text: string, env: Env = process.env): AppConfig {
   if (top.infra !== undefined && !Array.isArray(top.infra)) throw new ConfigError('config: infra must be a list');
   const infra = ((top.infra ?? []) as unknown[]).map((s, i) => infraCheck(isObj(s) ? s.name : undefined, isObj(s) ? s.url : undefined, `infra[${i}]`));
   return {
-    version: 1, tenant: (top.tenant as string | undefined) ?? 'self', staleAfterMin: stale, connectors, infra, notices: [],
+    version: 1, tenant: (top.tenant as string | undefined) ?? 'self', staleAfterMin: stale, connectors, infra, notices,
   };
 }
 
-/** OPENCLAW_AGENTS="alpha,beta" -> agents keyed alpha, beta (name = the key). Richer fields need a config file. */
-function agentsFromEnv(v: string | undefined): OpenClawAgentCfg[] {
-  const keys = [...new Set((v ?? '').split(',').map(k => k.trim()).filter(k => /^[A-Za-z0-9_-]{1,32}$/.test(k)))];
-  return keys.map(key => ({ key, name: key.charAt(0).toUpperCase() + key.slice(1), tag: key.slice(0, 2).toUpperCase() }));
-}
-
-/**
- * Config from env vars when there is no config file. Never throws and never guesses a host:
- * a connector whose address is missing is left out and `notices` says why.
- */
+/** Without a config file, only infrastructure checks come from env. */
 export function synthesizeConfig(env: Env = process.env): AppConfig {
-  const connectors: ConnectorConfig[] = [];
   const notices: string[] = [];
-  const clean = (v: string | undefined) => v?.trim().replace(/\/+$/, '') ?? '';
-
-  if (clean(env.OPENCLAW_BASE_URL)) {
-    connectors.push({
-      id: 'openclaw', kind: 'openclaw', team: 'OpenClaw', color: 1, capabilities: ['agents'], statusSource: 'redis',
-      baseUrl: clean(env.OPENCLAW_BASE_URL), token: env.OPENCLAW_GATEWAY_TOKEN || '', agents: agentsFromEnv(env.OPENCLAW_AGENTS),
-    } satisfies OpenClawConfig);
-    if (!agentsFromEnv(env.OPENCLAW_AGENTS).length) notices.push('OpenClaw has no agents: set OPENCLAW_AGENTS (comma-separated keys) or use a config file.');
-  } else notices.push('OpenClaw connector disabled: OPENCLAW_BASE_URL is not set.');
-
-  const ids = [...new Set((env.PAPERCLIP_COMPANY_IDS ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean))];
-  if (ids.length && !clean(env.PAPERCLIP_BASE_URL)) {
-    notices.push('Paperclip connector disabled: PAPERCLIP_COMPANY_IDS is set but PAPERCLIP_BASE_URL is not.');
-  } else if (ids.length) {
-    connectors.push({
-      id: 'paperclip', kind: 'paperclip', capabilities: ['agents'], baseUrl: clean(env.PAPERCLIP_BASE_URL),
-      token: env.PAPERCLIP_API_KEY?.trim() || '',
-      companies: ids.map((id, i) => ({ id, color: ((i % 5) + 2) as Color })),
-    } satisfies PaperclipConfig);
-  }
-
-  // Off unless asked for: a Redis list of alerts that can be approved/rejected from the Approvals page.
-  const alertsKey = env.GREMLYTE_ALERTS_KEY?.trim();
-  if (alertsKey) connectors.push({ id: 'alerts', kind: 'redis-alerts', capabilities: ['approvals'], redisKey: alertsKey } satisfies RedisAlertsConfig);
-  return { version: 1, tenant: 'self', staleAfterMin: 15, connectors, infra: infraFromEnv(env.GREMLYTE_INFRA, notices), notices };
+  return { version: 1, tenant: 'self', staleAfterMin: 15, connectors: [], infra: infraFromEnv(env.GREMLYTE_INFRA, notices), notices };
 }
 
 export const DEFAULT_CONFIG_FILE = 'gremlyte.config.yaml';
@@ -263,10 +196,10 @@ export type ConnectorRow = {
 };
 
 export function decodeConnector(row: ConnectorRow): ConnectorConfig {
+  if (row.kind !== 'ingest') throw new ConfigError(`connector ${JSON.stringify(row.id)}: kind must be "ingest"`);
   const raw = JSON.parse(row.config_json);
   const secrets = row.secrets_enc ? decryptSecrets(row.id, row.secrets_enc) : {};
   const decide = raw.approvals?.decide;
-  if (row.kind === 'openclaw' || row.kind === 'paperclip') outboundUrl(raw.baseUrl);
   if (decide) outboundUrl(String(decide.url).replace(/\{(id|action)\}/g, 'example'));
   return validateConnector({
     ...raw, id: row.id, kind: row.kind, origin: 'ui', token: secrets.token,
@@ -277,8 +210,12 @@ export function decodeConnector(row: ConnectorRow): ConnectorConfig {
 export const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export function mergeConfig(base: AppConfig, connectors: ConnectorRow[], infra: Required<Pick<InfraCheck, 'id' | 'name' | 'url'>>[]): AppConfig {
-  const merged = { ...base, connectors: [...base.connectors], infra: [...base.infra] };
+  const merged = { ...base, connectors: [...base.connectors], infra: [...base.infra], notices: [...base.notices] };
   for (const row of connectors) {
+    if (REMOVED_KINDS.has(row.kind)) {
+      merged.notices.push(`connector ${JSON.stringify(row.id)}: removed kind "${row.kind}" skipped (SQLite)`);
+      continue;
+    }
     if (merged.connectors.some(c => sameName(c.id, row.id))) throw new ConfigError(`Connector ID "${row.id}" already exists.`);
     const cfg = decodeConnector(row);
     if (cfg.kind === 'ingest' && (!cfg.token || merged.connectors.some(c => c.kind === 'ingest' && c.token === cfg.token))) {
@@ -297,11 +234,13 @@ const g = globalThis as typeof globalThis & { gremlyteConfig?: AppConfig; gremly
 export function getConfig(): AppConfig {
   if (g.gremlyteConfig) return g.gremlyteConfig;
   const db = getDb();
-  return (g.gremlyteConfig = mergeConfig(
+  const config = mergeConfig(
     loadConfig(),
     db.prepare('SELECT id, kind, config_json, secrets_enc FROM connectors ORDER BY id').all() as ConnectorRow[],
     db.prepare('SELECT id, name, url FROM infra_checks ORDER BY name').all() as { id: string; name: string; url: string }[],
-  ));
+  );
+  for (const notice of config.notices) console.warn(`[config] ${notice}`);
+  return (g.gremlyteConfig = config);
 }
 
 export function reloadConfig(): void {

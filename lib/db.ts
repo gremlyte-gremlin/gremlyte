@@ -6,8 +6,7 @@
 //
 // Why SQLite here and not Redis: Redis's audit:log stream was wired up but
 // never actually written to (confirmed empty in production). Redis stays the
-// source of truth for live/ephemeral agent state (agent:*:state, alerts,
-// task queues) — this file is specifically for durable, queryable activity
+// source of truth for task queues — this file is specifically for durable, queryable activity
 // history with more detail (agent, action, detail, model, status, timestamp)
 // modeled after the SQLite agent-log pattern
 // from the komputermechanic.com tutorial.
@@ -20,15 +19,12 @@
 //     use rather than inventing a new field.
 //   - agent_status_snapshots — backs the v2 status-history sparkline. There
 //     is no external source for "what was this agent's status N hours ago,"
-//     so this table is populated by sampling on every /api/agents poll (see
-//     recordStatusSnapshot in app/api/agents/route.ts). History only goes as
+//     so this table is populated by sampling on every /api/roster poll. History only goes as
 //     far back as this dashboard has been running and polling — it is not
 //     retroactive, and the UI should say so.
 //   - task_log richness columns (2026-09-06, ported from v1's 2026-09-01
 //     migration) — resource_type/resource_id/reasoning/before_value/
-//     after_value. Every agent's AGENTS.md already instructs it to send
-//     these via redis-agent.sh's --resource/--reasoning/etc flags; v2 was
-//     accepting and silently dropping them until this migration.
+//     after_value.
 
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -326,7 +322,7 @@ export function listLogEntries(limit = 200, tenant = 'self'): TaskLogEntry[] {
 
 // --- Agent status history (sparkline) ---------------------------------
 
-// Sampled on every /api/agents poll rather than on a fixed timer, so it needs
+// Sampled on every /api/roster poll rather than on a fixed timer, so it needs
 // no background process of its own — but that also means the resolution is
 // only as good as how often the dashboard is being polled, and there is a
 // gap in history for any period nobody had the dashboard open.

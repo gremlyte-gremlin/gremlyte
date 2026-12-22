@@ -13,10 +13,10 @@ const COLUMNS = [
   { id: 'done', label: 'Done' },
 ];
 
-// Assignee options come from the connector roster (OpenClaw agents).
+// Anyone on the roster can be assigned a task.
 function useAssignees() {
   const { agents } = useRoster();
-  return (agents ?? []).filter(a => a.source === 'openclaw').map(a => ({ key: agentKey(a), name: a.name }));
+  return (agents ?? []).map(a => ({ key: agentKey(a), name: a.name }));
 }
 
 const priorityCls: Record<string, string> = { high: 'text-crit', normal: 'text-warn', low: 'text-ink-muted' };
@@ -29,6 +29,8 @@ interface Task {
   priority: string;
   created_at?: string;
   assigned_to?: string;
+  created_by?: string;
+  updated_by?: string;
 }
 
 function TaskCard({ task, moving, readOnly, onMove, onDelete }: {
@@ -61,7 +63,9 @@ function TaskCard({ task, moving, readOnly, onMove, onDelete }: {
       <div className="flex flex-wrap items-center gap-x-3 text-xs">
         <span className={`uppercase ${priorityCls[task.priority] || priorityCls.normal}`}>{task.priority}</span>
         <StatusGlyph status={task.status} />
-        {agent && <span className="text-ink-muted">{agent.name}</span>}
+        {task.assigned_to && <span className="text-ink-muted">{agent?.name ?? task.assigned_to}</span>}
+        {task.created_by && <span className="text-ink-faint">added by {task.created_by}</span>}
+        {task.updated_by && task.updated_by !== task.created_by && <span className="text-ink-faint">changed by {task.updated_by}</span>}
         {ts && <span className="text-ink-faint">{ts}</span>}
       </div>
       {!readOnly && (confirm && task.status === 'done' ? <InlineConfirm
@@ -214,7 +218,7 @@ export function TaskBoard({ readOnly = false, active, onCount, promotionVersion 
       {showAdd && !readOnly && (
         <Panel title="New task">
           <div className="flex flex-col gap-3">
-            <input value={newTitle} onChange={e => setNewTitle(e.target.value)} aria-label="Task title" placeholder="Task title..." className={tuiInput} />
+            <input maxLength={200} value={newTitle} onChange={e => setNewTitle(e.target.value)} aria-label="Task title" placeholder="Task title..." className={tuiInput} />
             <textarea value={newDesc} onChange={e => setNewDesc(e.target.value)} aria-label="Description" placeholder="Description (optional)..." rows={2} className={`${tuiInput} resize-none`} />
             <div className="flex flex-wrap gap-3">
               <select value={newPriority} onChange={e => setNewPriority(e.target.value)} aria-label="Priority" className={tuiSelect}>

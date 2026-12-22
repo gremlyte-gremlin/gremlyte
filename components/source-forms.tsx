@@ -1,22 +1,17 @@
 'use client';
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ActionRow, Btn, BtnLink, CellPreview, Choice, Disclosure, Facts, Field, FormStack, Note, OptionPicker, OriginTag, SelectField, Stack, StatusGlyph, TeamColorField, TextField } from '@/components/tui';
+import { useId, useState, useSyncExternalStore } from 'react';
+import { ActionRow, Btn, BtnLink, CellPreview, Choice, Disclosure, Facts, Field, Note, OriginTag, SelectField, Stack, StatusGlyph, TeamColorField, TextField } from '@/components/tui';
 import { SettingsConfirm, SettingsDrawer, SettingsFeedback, SettingsForm, SettingsList, useSettingsAction, useSettingsView } from '@/components/settings-detail';
 import type { SourceView } from '@/lib/managed-config';
-import { PRESETS, SOURCE_LABELS, type SourceKind } from '@/lib/source-options';
+import { agentPrompt } from '@/lib/agent-prompt';
+import { AGENT_PAYLOADS, PRESETS } from '@/lib/source-options';
 import { useRoster } from '@/lib/use-roster';
 import { relative } from '@/lib/time';
 
 const SOURCES = '/api/admin/sources';
-const PAYLOADS = ['agents', 'activity', 'approvals', 'limits'] as const;
-const KINDS = [
-  { kind: 'ingest', description: 'Receive updates pushed by agents and hooks.' },
-  { kind: 'openclaw', description: 'Load agents from an OpenClaw gateway.' },
-  { kind: 'paperclip', description: 'Load agents from Paperclip companies.' },
-  { kind: 'redis-alerts', description: 'Read approvals from a Redis list.' },
-] as const;
-type Issued = { id: string; token: string; preset?: string; accepts: readonly string[] };
+const PAYLOADS = ['agents', 'activity', 'approvals', 'tasks', 'limits'] as const;
+type Issued = { id: string; name: string; token: string; accepts: readonly string[]; issuedAt: string };
 type View = ReturnType<typeof useSettingsView>;
 type Mutation = ReturnType<typeof useSettingsAction>;
 
@@ -32,11 +27,11 @@ function McpSetup({ token }: { token?: string }) {
   const header = `Bearer ${token ?? '<your token>'}`;
   const snippets = [
     // Keep the token out of shell history: the shell expands $GREMLYTE_TOKEN when the command runs.
-    ['Claude Code', `claude mcp add --transport http gremlyte ${url} --header "Authorization: Bearer $GREMLYTE_TOKEN"`, 3],
+    ['Claude Code', `claude mcp add --scope user --transport http gremlyte ${url} --header "Authorization: Bearer $GREMLYTE_TOKEN"`, 3],
     ['Cursor · mcp.json', JSON.stringify({ mcpServers: { gremlyte: { url, headers: { Authorization: header } } } }, null, 2), 10],
     ['Codex · config.toml', `[mcp_servers.gremlyte]\nurl = ${JSON.stringify(url)}\nbearer_token_env_var = "GREMLYTE_TOKEN"`, 4],
   ] as const;
-  return <Disclosure title="Use with MCP">
+  return <Disclosure title="Set up MCP by hand">
     <Stack>
       <Note>Add to your agent using the MCP URL and one of the configurations below.</Note>
       <Note>Claude Code and Codex read the token from a GREMLYTE_TOKEN environment variable, so it stays out of shell history. Set it in your shell profile or secrets manager first.</Note>
@@ -58,102 +53,108 @@ function McpSetup({ token }: { token?: string }) {
   </Disclosure>;
 }
 
-function TokenReceipt({ issued, onDismiss }: { issued: Issued; onDismiss: () => void }) {
-  const [copy, setCopy] = useState('');
-  const agent = { externalId: issued.id, name: issued.preset && issued.preset !== 'Custom' ? issued.preset : issued.id, status: 'idle' };
-  const kind = PAYLOADS.find(p => issued.accepts.includes(p)) ?? 'agents';
-  const payload = kind === 'agents' ? agent : kind === 'activity'
-    ? { agent: issued.id, action: 'status report', status: 'completed' }
-    : kind === 'limits'
-      ? { provider: 'demo', account: 'demo', fetchedAt: new Date().toISOString(), windows: [{ key: 'weekly', label: 'weekly', usedPct: 45 }] }
-      : { externalId: 'demo-approval', title: 'Review this request' };
-  const curl = (path: string, payload: object) =>
-    `curl -sS -m 5 -X POST "$GREMLYTE_URL/api/ingest/${path}" -H "Authorization: Bearer $GREMLYTE_TOKEN" -H "Content-Type: application/json" -d '${JSON.stringify(payload)}'`;
-  const hook = (status: string) => [{ hooks: [{ type: 'command',
-    command: curl('agents', { ...agent, name: 'Claude Code', status, tag: 'CC' }) + ' >/dev/null || true',
-  }] }];
-  const claude = JSON.stringify({ hooks: { UserPromptSubmit: hook('running'), Stop: hook('idle') } }, null, 2);
-  return <SettingsDrawer title="Token receipt" receipt>
-    <h2>Token created — copy it now, it won&apos;t be shown again</h2>
-    <Field label="New ingest token" value={issued.token} readOnly autoComplete="off" onFocus={e => e.currentTarget.select()} />
-    <ActionRow>
-      <Btn tone="accent" onClick={async () => {
-        try { await navigator.clipboard.writeText(issued.token); setCopy('Token copied.'); }
-        catch { setCopy('Could not copy. Select the token and copy it manually.'); }
-      }}>Copy token</Btn>
-      {copy && <SettingsFeedback message={{ text: copy }} />}
-    </ActionRow>
-    <McpSetup token={issued.token} />
-    <Note>Set GREMLYTE_URL to your dashboard URL and GREMLYTE_TOKEN to the token above before running the example.</Note>
-    <TextField label={`Send a sample ${kind} payload with curl`} value={curl(kind, payload)} readOnly rows={3}
+function AwaitingAgent({ issued }: { issued: Issued }) {
+  const { agents } = useRoster();
+  // Both times come from the server, so an earlier agent's report never counts.
+  const connected = !!agents?.some(a => a.source === issued.id && (a.lastSignal ?? '') > issued.issuedAt);
+  return <div role="status"><StatusGlyph status={connected ? 'done' : 'pending'}
+    label={connected ? `${issued.name} is connected` : 'Waiting for the first report…'} /></div>;
+}
+
+function KeyReceipt({ issued, onDismiss }: { issued: Issued; onDismiss: () => void }) {
+  const origin = useSyncExternalStore(subscribeOrigin, browserOrigin, serverOrigin);
+  const [message, setMessage] = useState<{ text: string; error?: boolean }>();
+  // A limits-only key is for the reporter script, not for an agent.
+  const forAgent = issued.accepts.some(p => p !== 'limits');
+  const value = forAgent ? agentPrompt({ ...issued, origin }) : issued.token;
+  const what = forAgent ? 'prompt' : 'key';
+  return <SettingsDrawer title={forAgent ? `Connect ${issued.name}` : 'New key'} receipt>
+    <h2>{forAgent ? 'Paste this prompt into your agent. It does the rest.' : 'Copy this key now.'}</h2>
+    <Note>It contains a private key and won&apos;t be shown again. The key can send updates and approval requests, but can&apos;t approve anything. You can replace it at any time.</Note>
+    {forAgent && /^https?:\/\/(localhost|127\.|\[::1\])/.test(origin) &&
+      <Note>This prompt uses {origin}, which only works for agents on this computer. For agents elsewhere, open Gremlyte at its network address and create the key there.</Note>}
+    <TextField label={forAgent ? 'Setup prompt' : 'Key'} value={value} readOnly rows={forAgent ? 14 : 2} spellCheck={false} autoComplete="off"
       onFocus={e => e.currentTarget.select()} />
-    {issued.preset === 'Claude Code' && issued.accepts.includes('agents') && <TextField label="Claude Code settings.json hooks" value={claude} readOnly rows={8}
-      onFocus={e => e.currentTarget.select()} />}
-    <Btn onClick={onDismiss}>I saved it</Btn>
+    <ActionRow>
+      <Btn tone="accent" touch onClick={async () => {
+        try { await navigator.clipboard.writeText(value); setMessage({ text: `Copied the ${what}.` }); }
+        catch { setMessage({ text: `Could not copy. Select the ${what} and copy it manually.`, error: true }); }
+      }}>Copy {what}</Btn>
+      <Btn touch onClick={onDismiss}>Done</Btn>
+    </ActionRow>
+    <SettingsFeedback message={message} />
+    {issued.accepts.includes('agents') && <AwaitingAgent issued={issued} />}
+    {forAgent && <McpSetup token={issued.token} />}
   </SettingsDrawer>;
 }
 
-function SecretField({ label, name, stored, required }: { label: string; name: string; stored?: boolean; required?: boolean }) {
-  return <Field label={stored ? `${label} •••• — replace (optional)` : label} name={name} type="password"
-    autoComplete="new-password" required={required && !stored} maxLength={4096} />;
+function GroupField({ value }: { value?: string }) {
+  const { agents } = useRoster();
+  const id = useId();
+  return <>
+    <Field label="Group (optional)" name="team" maxLength={64} defaultValue={value} list={id} placeholder="Ungrouped" autoComplete="off"
+      help="Agents in the same group are listed together. Pick one or type a new name." />
+    <datalist id={id}>{[...new Set(agents?.map(a => a.team))].map(team => <option key={team} value={team} />)}</datalist>
+  </>;
 }
 
-function SourceFields({ source, kind }: { source?: SourceView; kind: SourceKind }) {
+function SecretField({ label, name, stored }: { label: string; name: string; stored?: boolean }) {
+  return <Field label={stored ? `${label} •••• — replace (optional)` : label} name={name} type="password"
+    autoComplete="new-password" maxLength={4096} />;
+}
+
+function SourceFields({ source }: { source?: SourceView }) {
   return <>
-    <input type="hidden" name="kind" value={kind} />
+    <input type="hidden" name="kind" value="ingest" />
     <Field label="Source name" name="name" required maxLength={64} defaultValue={source?.name} />
-    {kind === 'ingest' && <>
-      <SelectField label="Preset" name="preset" defaultValue={source?.preset ?? 'Custom'}
-        options={PRESETS.map(p => ({ value: p, label: p }))} />
-      <Field label="Team (optional)" name="team" maxLength={64} defaultValue={source?.team} />
-      <TeamColorField value={source?.color} />
-      <fieldset>
-        <legend>Accept these payloads</legend>
-        <ActionRow>{PAYLOADS.map(p => <Choice key={p} name={p} defaultChecked={source?.accepts?.includes(p) ?? (p === 'agents' || p === 'activity')}>
-          {p[0].toUpperCase() + p.slice(1)}
-        </Choice>)}</ActionRow>
-      </fieldset>
-      <Disclosure title="Advanced: approval callback">
-        <Stack>
-          <Note>Optional POST to your service when a user confirms an approval decision. Use a fixed host. The path can include {'{id}'} and {'{action}'}.</Note>
-          <Field label="Callback URL" name="callbackUrl" type="url" maxLength={2048} defaultValue={source?.callbackUrl} />
-          <Field label="Callback timeout (seconds)" name="callbackTimeoutSeconds" type="number" min={5} max={300} step={1} required
-            defaultValue={source?.callbackTimeoutSeconds ?? 5}
-            help="Raise this if your callback does the work before answering (for example publishing a post)." />
-          <SecretField label="Callback bearer" name="callbackBearer" stored={source?.hasBearer} />
-          {source?.hasBearer && <Choice name="clearBearer">Remove stored callback bearer</Choice>}
-        </Stack>
-      </Disclosure>
-    </>}
-    {(kind === 'openclaw' || kind === 'paperclip') && <>
-      <Field label="Base URL" name="baseUrl" type="url" required maxLength={2048} defaultValue={source?.baseUrl} />
-      <SecretField name="token" label={kind === 'openclaw' ? 'Gateway token' : 'API key'} stored={source?.hasToken} required />
-      {kind === 'openclaw'
-        ? <TextField label="Agents (one key=name per line)" name="agents" rows={4} maxLength={4096} required
-          defaultValue={source?.agents?.map(a => `${a.key}=${a.name}`).join('\n')} />
-        : <TextField label="Company UUIDs (comma- or line-separated)" name="companies" rows={4} maxLength={4096} required
-          defaultValue={source?.companies?.join('\n')} />}
-    </>}
-    {kind === 'redis-alerts' && <Field label="Redis list key" name="redisKey" required maxLength={128} defaultValue={source?.redisKey} />}
+    <SelectField label="Preset" name="preset" defaultValue={source?.preset ?? 'Custom'}
+      options={PRESETS.map(p => ({ value: p, label: p }))} />
+    <GroupField value={source?.team === source?.name ? undefined : source?.team} />
+    <TeamColorField value={source?.color} />
+    <fieldset>
+      <legend>Accept these payloads</legend>
+      <ActionRow>{PAYLOADS.map(p => <Choice key={p} name={p} defaultChecked={source?.accepts?.includes(p) ?? (p === 'agents' || p === 'activity')}>
+        {p[0].toUpperCase() + p.slice(1)}
+      </Choice>)}</ActionRow>
+    </fieldset>
+    <Disclosure title="Advanced: approval callback">
+      <Stack>
+        <Note>Optional POST to your service when a user confirms an approval decision. Use a fixed host. The path can include {'{id}'} and {'{action}'}.</Note>
+        <Field label="Callback URL" name="callbackUrl" type="url" maxLength={2048} defaultValue={source?.callbackUrl} />
+        <Field label="Callback timeout (seconds)" name="callbackTimeoutSeconds" type="number" min={5} max={300} step={1} required
+          defaultValue={source?.callbackTimeoutSeconds ?? 5}
+          help="Raise this if your callback does the work before answering (for example publishing a post)." />
+        <SecretField label="Callback bearer" name="callbackBearer" stored={source?.hasBearer} />
+        {source?.hasBearer && <Choice name="clearBearer">Remove stored callback bearer</Choice>}
+      </Stack>
+    </Disclosure>
   </>;
 }
 
 function AddSourceFlow({ setup, view, mutation, onIssue }: { setup?: boolean; view: View; mutation: Mutation; onIssue: (issued: Issued) => void }) {
-  const kind = KINDS.find(k => k.kind === view.kind);
-  if (!kind) return <OptionPicker label="Source type" options={KINDS.map(k => ({ label: SOURCE_LABELS[k.kind], description: k.description, href: view.href({ mode: 'add', kind: k.kind }) }))} />;
-  return <SettingsForm key={kind.kind} action={SOURCES} busy={mutation.busy} cancel={view.href({ mode: 'add' })}
-    label={kind.kind === 'ingest' ? 'Add source and generate token' : 'Add source'}
-    submit={mutation.submit((result, fields) => {
-      if (kind.kind === 'ingest') {
-        if (!result.id || !result.token) throw new Error('No token was returned. Rotate the token from Settings.');
-        onIssue({ id: result.id, token: result.token, preset: String(fields.preset ?? ''), accepts: PAYLOADS.filter(p => p in fields) });
-        return { refresh: true };
-      }
-      return { next: view.href(setup ? { saved: 'Source added.' } : { row: result.id }), message: 'Source added.', refresh: true };
-    })}>
+  const issue = mutation.submit((result, fields) => {
+    if (!result.id || !result.token || !result.issuedAt) throw new Error('No key was returned. Rotate the key from Settings.');
+    onIssue({ id: result.id, name: String(fields.name).trim(), token: result.token, accepts: PAYLOADS.filter(p => p in fields), issuedAt: result.issuedAt });
+    return { refresh: true };
+  });
+  if (view.kind !== 'ingest') return <>
+    <SettingsForm action={SOURCES} busy={mutation.busy} label="Create key" submit={issue}>
+      <input type="hidden" name="from" value={setup ? 'setup' : 'settings'} />
+      <input type="hidden" name="kind" value="ingest" />
+      {AGENT_PAYLOADS.map(p => <input key={p} type="hidden" name={p} value="on" />)}
+      <Field label="Agent name" name="name" required maxLength={64} placeholder="Claude Code"
+        help="You'll get a prompt to paste into your agent. It sets itself up." />
+      <GroupField />
+    </SettingsForm>
+    <Disclosure title="Advanced">
+      <BtnLink touch href={view.href({ mode: 'add', kind: 'ingest' })}>Custom key</BtnLink>
+    </Disclosure>
+  </>;
+  return <SettingsForm key="custom" action={SOURCES} busy={mutation.busy} cancel={view.href({ mode: 'add' })}
+    label="Create key" submit={issue}>
     <input type="hidden" name="from" value={setup ? 'setup' : 'settings'} />
-    <Note>{SOURCE_LABELS[kind.kind]}: {kind.description}</Note>
-    <SourceFields kind={kind.kind} />
+    <Note>Create a custom key and choose exactly what it can send.</Note>
+    <SourceFields />
   </SettingsForm>;
 }
 
@@ -161,12 +162,12 @@ export function AddSources({ setup = false }: { setup?: boolean }) {
   const view = useSettingsView('sources', setup);
   const mutation = useSettingsAction(view);
   const [issued, setIssued] = useState<Issued>();
-  if (issued) return <TokenReceipt issued={issued} onDismiss={() => {
+  if (issued) return <KeyReceipt issued={issued} onDismiss={() => {
     setIssued(undefined);
     window.history.replaceState(null, '', view.href(setup ? { saved: 'Source added.' } : undefined));
   }} />;
   return <>
-    <SettingsDrawer title="Add source" focusKey={view.kind} focus={!!view.kind}>
+    <SettingsDrawer title="Add agent" focusKey={view.kind} focus={view.kind === 'ingest'}>
       <AddSourceFlow setup={setup} view={view} mutation={mutation} onIssue={setIssued} />
       <SettingsFeedback message={mutation.message} />
     </SettingsDrawer>
@@ -174,123 +175,83 @@ export function AddSources({ setup = false }: { setup?: boolean }) {
   </>;
 }
 
-function sourceKind(source: SourceView) { return KINDS.find(k => k.kind === source.kind)?.kind; }
-function sourceLabel(source: SourceView) {
-  const kind = sourceKind(source);
-  return kind ? SOURCE_LABELS[kind] : source.kind;
-}
-function summary(source: SourceView) {
-  if (source.kind === 'ingest') return source.accepts?.join(', ') || 'No payloads';
-  if (source.kind === 'openclaw') return `${source.agentCount} agent${source.agentCount === 1 ? '' : 's'}`;
-  if (source.kind === 'paperclip') return `${source.companyCount} ${source.companyCount === 1 ? 'company' : 'companies'}`;
-  return 'Approvals';
-}
-
-const TEST_TTL = 60_000;
-type SourceTest = { id: string; at: number; result: string };
+function summary(source: SourceView) { return source.accepts?.join(', ') || 'No payloads'; }
 
 export function SourcesSettings({ sources }: { sources: SourceView[] }) {
   const view = useSettingsView('sources');
   const mutation = useSettingsAction(view);
   const [issued, setIssued] = useState<Issued>();
-  const [test, setTest] = useState<SourceTest>();
-  useEffect(() => {
-    if (!test) return;
-    const expire = setTimeout(() => setTest(undefined), Math.max(0, test.at + TEST_TTL - Date.now()));
-    return () => clearTimeout(expire);
-  }, [test]);
   const roster = useRoster();
   const unavailable = roster.errors.some(e => e.source === 'roster');
   const health = (source: SourceView) => {
-    if (source.kind === 'redis-alerts') return ['unknown', 'Configured'];
-    if (source.kind === 'ingest' && !source.accepts?.includes('agents')) return ['idle', 'Push only'];
+    if (!source.accepts?.includes('agents')) return ['idle', 'Push only'];
     if (unavailable) return ['unknown', 'Check unavailable'];
     if (roster.errors.some(e => e.source === source.id)) return ['error', 'Check failed'];
     if (!roster.updatedAt) return ['unknown', 'Configured'];
-    if (source.kind === 'ingest') return roster.agents?.some(a => a.source === source.id) ? ['done', 'Agent reported'] : ['idle', 'Awaiting agent'];
-    return ['done', 'Connected'];
+    return roster.agents?.some(a => a.source === source.id) ? ['done', 'Agent reported'] : ['idle', 'Awaiting agent'];
   };
   const provenance = (source: SourceView) => {
-    if (source.kind === 'redis-alerts' || (source.kind === 'ingest' && !source.accepts?.includes('agents'))) return 'Configured; no automatic roster check.';
+    if (!source.accepts?.includes('agents')) return 'Configured; no automatic roster check.';
     if (unavailable) return roster.updatedAt ? `Roster unavailable · last response ${relative(roster.updatedAt)}` : 'Roster unavailable.';
     return roster.updatedAt ? `Automatic roster check · ${relative(roster.updatedAt)}` : 'Waiting for the first roster check.';
   };
   const glyph = (source: SourceView) => { const [status, label] = health(source); return <StatusGlyph status={status} label={label} />; };
-  return <SettingsList view={view} title="Sources" caption="Agent sources" rows={sources} rowKey={s => s.id} name={s => s.name} nameAfter={1}
+  return <SettingsList view={view} title="Agents" caption="Connected agents and sources" rows={sources} rowKey={s => s.id} name={s => s.name} nameAfter={1}
     columns={[
       { key: 'health', header: 'Health', render: glyph },
-      { key: 'type', header: 'Type', wideOnly: true, render: sourceLabel },
       { key: 'origin', header: 'Origin', wideOnly: true, render: s => <OriginTag origin={s.origin} /> },
       { key: 'summary', header: 'Summary', wideOnly: true, render: s => <CellPreview text={summary(s)} /> },
     ]}
-    addLabel="source" empty="No sources connected yet. Add a source to start receiving agent updates."
+    addLabel="agent" empty="No agents connected yet. Add one to get a setup prompt."
     locked={mutation.busy || !!issued} message={mutation.message}
-    receipt={issued && <TokenReceipt issued={issued} onDismiss={() => {
+    receipt={issued && <KeyReceipt issued={issued} onDismiss={() => {
       window.history.replaceState(null, '', view.href({ row: issued.id }));
       setIssued(undefined);
     }} />}
     add={<AddSourceFlow view={view} mutation={mutation} onIssue={setIssued} />}
     detail={source => {
-      const kind = sourceKind(source);
-      const editable = source.origin === 'ui' && !!kind;
+      const editable = source.origin === 'ui';
       const read = view.href({ row: source.id });
-      const forgetTest = () => setTest(prior => prior?.id === source.id ? undefined : prior);
-      const tested = test?.id === source.id ? test : undefined;
       if (editable && view.mode === 'edit') return <SettingsForm key={source.id} action={SOURCES} busy={mutation.busy} cancel={read}
-        submit={mutation.submit(() => { forgetTest(); return { next: read, message: 'Source saved.', refresh: true }; })}>
+        submit={mutation.submit(() => ({ next: read, message: 'Source saved.', refresh: true }))}>
         <input type="hidden" name="action" value="update" /><input type="hidden" name="id" value={source.id} />
-        <SourceFields kind={kind} source={source} />
+        <SourceFields source={source} />
       </SettingsForm>;
-      if (editable && (view.mode === 'remove' || (view.mode === 'rotate' && kind === 'ingest'))) {
+      if (editable && (view.mode === 'remove' || view.mode === 'rotate')) {
         const rotate = view.mode === 'rotate';
         return <SettingsConfirm key={`${source.id}:${view.mode}`} action={SOURCES} busy={mutation.busy} cancel={read}
-          label={rotate ? 'Confirm rotate token' : 'Confirm remove'} prompt={rotate
-            ? `Rotate the token for ${source.name}? The current token stops working immediately.`
-            : `Remove ${source.name}? ${source.kind === 'ingest' ? 'This revokes its token. ' : ''}Previously recorded activity stays.`}
+          label={rotate ? 'Confirm rotate key' : 'Confirm remove'} prompt={rotate
+            ? `Rotate the key for ${source.name}? The current key stops working immediately, and you get a new setup prompt.`
+            : `Remove ${source.name}? This revokes its key. Previously recorded activity stays.`}
           submit={mutation.submit(result => {
             if (rotate) {
-              if (!result.token) throw new Error('No token was returned. Try rotating again.');
-              setIssued({ id: source.id, token: result.token, preset: source.preset, accepts: source.accepts ?? [] });
+              if (!result.token || !result.issuedAt) throw new Error('No key was returned. Try rotating again.');
+              setIssued({ id: source.id, name: source.name, token: result.token, accepts: source.accepts ?? [], issuedAt: result.issuedAt });
               return {};
             }
-            forgetTest();
             return { next: view.href(), message: `Removed ${source.name}.`, refresh: true };
           })}>
           <input type="hidden" name="action" value={rotate ? 'rotate' : 'delete'} /><input type="hidden" name="id" value={source.id} />
         </SettingsConfirm>;
       }
       const facts: [string, React.ReactNode][] = [
-        ['Health', glyph(source)], ['Health source', provenance(source)], ['ID', source.id], ['Type', sourceLabel(source)], ['Origin', <OriginTag key="origin" origin={source.origin} />],
+        ['Health', glyph(source)], ['Health source', provenance(source)], ['ID', source.id], ['Origin', <OriginTag key="origin" origin={source.origin} />],
         ['Summary', summary(source)],
       ];
-      if (tested) {
-        const at = new Date(tested.at).toISOString();
-        facts.push(['Manual test', <span key="test">{tested.result} · <time dateTime={at} title={at}>tested {relative(at)}</time></span>]);
-      }
-      if (source.team) facts.push(['Team', source.team]);
+      if (source.team && source.team !== source.name) facts.push(['Group', source.team]);
       if (source.preset) facts.push(['Preset', source.preset]);
-      if (source.baseUrl) facts.push(['Base URL', source.baseUrl]);
-      if (source.redisKey) facts.push(['Redis list key', source.redisKey]);
       if (source.callbackUrl) facts.push(['Approval callback', source.callbackUrl]);
       return <>
         <Facts items={facts} />
         {!editable && <Note>Managed by {source.origin === 'file' ? 'yaml' : 'env'}; edit there. This source is read-only.</Note>}
         <ActionRow>
           {editable && !mutation.busy && <BtnLink href={view.href({ row: source.id, mode: 'edit' })}>Edit</BtnLink>}
-          {source.kind !== 'ingest' && <FormStack action={SOURCES} onSubmit={mutation.submit(result => {
-            const found = result.count !== undefined && result.unit ? ` (found ${result.count} ${result.unit})` : '';
-            setTest({ id: source.id, result: `Passed${found}`, at: Date.now() });
-            return {};
-          }, { onError: () => setTest({ id: source.id, result: 'Did not pass', at: Date.now() }) })}>
-            <input type="hidden" name="action" value="test" /><input type="hidden" name="id" value={source.id} />
-            <Btn type="submit" disabled={mutation.busy}>{mutation.busy ? 'Testing…' : 'Test'}</Btn>
-          </FormStack>}
           {editable && !mutation.busy && <>
-            {kind === 'ingest' && <BtnLink touch href={view.href({ row: source.id, mode: 'rotate' })}>Rotate token</BtnLink>}
+            <BtnLink touch href={view.href({ row: source.id, mode: 'rotate' })}>Rotate key</BtnLink>
             <BtnLink tone="crit" href={view.href({ row: source.id, mode: 'remove' })}>Remove</BtnLink>
           </>}
         </ActionRow>
-        {kind === 'ingest' && <McpSetup key={source.id} />}
+        <McpSetup key={source.id} />
       </>;
     }} />;
 }

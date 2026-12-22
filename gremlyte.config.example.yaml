@@ -5,36 +5,12 @@ version: 1
 tenant: self
 staleAfterMin: 15          # a RUNNING agent silent for this long is shown as STALE
 
-# Extra services on the Infra page (Redis, the OpenClaw gateway and Ollama are added automatically when configured).
-# Up = the URL answers with a status below 400 within 5 seconds. Without a config file use
-# GREMLYTE_INFRA="Name=url,Name2=url" instead.
+# Extra services on the Infra page (Redis and Ollama are added automatically when configured).
+# Up = the URL answers with a status below 400 within 5 seconds. Set GREMLYTE_INFRA="Name=url,Name2=url" for additional checks.
 infra:
   - { name: Publisher, url: "https://publisher.example/health" }
 
 connectors:
-  # --- OpenClaw gateway: agents (status from Redis) ---
-  - id: openclaw
-    kind: openclaw
-    team: OpenClaw
-    color: 1                 # 1-6, an index into the team colour palette
-    baseUrl: ${OPENCLAW_BASE_URL}          # e.g. https://gateway.example.lan:18789
-    token: ${OPENCLAW_GATEWAY_TOKEN}
-    capabilities: [agents]
-    statusSource: redis      # agent:<key>:state hashes, written by the status plugin / redis-agent.sh
-    agents:
-      - { key: assistant, name: Assistant, role: Primary assistant, tag: AS }
-      - { key: research,  name: Research,  role: Research,          tag: RE }
-
-  # --- Paperclip: one API key, one entry per company ---
-  - id: paperclip
-    kind: paperclip
-    baseUrl: ${PAPERCLIP_BASE_URL}         # e.g. https://paperclip.example.lan
-    token: ${PAPERCLIP_API_KEY}
-    capabilities: [agents]
-    companies:
-      - { id: "${PAPERCLIP_COMPANY_A_ID}", team: Company A, color: 2 }
-      - { id: "${PAPERCLIP_COMPANY_B_ID}", team: Company B, color: 3 }
-
   # --- Anything that can POST JSON: coding agents, n8n, scripts. One connector per source, each with its own token. ---
   - id: claude-code
     kind: ingest
@@ -60,9 +36,3 @@ connectors:
         bearer: ${CONTENT_REVIEW_API_TOKEN}
         body: { reason: "{reason}" }
         timeoutMs: 200000
-
-  # --- A Redis list of alerts shown as approvals (decide rewrites the entry atomically) ---
-  - id: alerts
-    kind: redis-alerts
-    capabilities: [approvals]
-    redisKey: alerts:default

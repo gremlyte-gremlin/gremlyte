@@ -32,7 +32,7 @@
   --radius-2xl: 0;
   --shadow-sm: 0 0 #0000;
 
-  /* External-source team colors, assigned per Paperclip team/company. */
+  /* Team colors assigned by ingest sources. */
   --color-team-1: #6fb7c9;
   --color-team-2: #c9a46f;
   --color-team-3: #a58fd1;

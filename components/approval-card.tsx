@@ -8,11 +8,9 @@ import type { ApprovalItem } from '@/lib/connectors/types';
 
 export type Approval = ApprovalItem;
 
-// Hermes sends fb/ig; any other source names its platform itself.
-const PLATFORM_ALIASES = new Map([['fb', 'facebook'], ['ig', 'instagram']]);
 const platformName = (p: unknown) => {
   const name = typeof p === 'string' ? p.trim().toLowerCase().slice(0, 30) : '';
-  return PLATFORM_ALIASES.get(name) ?? (name || 'social');
+  return name || 'social';
 };
 
 function title(item: Approval): string {

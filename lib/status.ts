@@ -1,4 +1,4 @@
-// One status vocabulary for OpenClaw (UPPERCASE), Paperclip (lowercase), cron, task and backlog statuses.
+// One status vocabulary for agent, task and backlog statuses.
 export type StatusKey = 'running' | 'idle' | 'pending' | 'warning' | 'error' | 'unknown' | 'paused' | 'done';
 
 export const STATUS: Record<StatusKey, { glyph: string; label: string; color: string }> = {

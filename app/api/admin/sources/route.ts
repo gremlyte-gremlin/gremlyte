@@ -1,22 +1,22 @@
 import { ConfigError, getConfig } from '@/lib/connectors/config';
-import { testSource } from '@/lib/connectors/hub';
-import { ConnectorError } from '@/lib/connectors/types';
 import { formError, isForm, readFields, seeOther } from '@/lib/forms';
 import { deleteSource, rotateToken, saveSource, sourceView } from '@/lib/managed-config';
+import { agentPrompt } from '@/lib/agent-prompt';
+import { AGENT_PAYLOADS } from '@/lib/source-options';
 import { currentUser } from '@/lib/session';
 import { settingsHref } from '@/lib/settings-view';
 
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
-function nativeSetupReceipt(token: string) {
+function nativeSetupReceipt(value: string) {
   // Render without scripts or fetches: the credential exists only in this POST response.
-  const text = token.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const text = value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   return new Response(`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ingest token receipt | Gremlyte</title>
+<title>Connect your agent | Gremlyte</title>
 <style>
   :root { color-scheme: light dark; font-family: monospace; }
   main { max-width: 52ch; margin: 2rem auto; padding: 0 1rem; }
@@ -27,10 +27,10 @@ function nativeSetupReceipt(token: string) {
 </head>
 <body>
 <main>
-<h1>Source added</h1>
-<p>Select and copy this token now. Gremlyte won’t show it again. Store it securely and use it as the bearer token for this source.</p>
-<label for="token">New ingest token</label>
-<textarea id="token" readonly autocomplete="off" spellcheck="false" rows="2">${text}</textarea>
+<h1>Connect your agent</h1>
+<p>Copy this now and paste it into your agent. It contains a private key, and Gremlyte won’t show it again.</p>
+<label for="token">Setup prompt</label>
+<textarea id="token" readonly autocomplete="off" spellcheck="false" rows="20">${text}</textarea>
 <p><a href="/">Continue to dashboard</a></p>
 </main>
 </body>
@@ -58,7 +58,12 @@ export async function POST(req: Request) {
       case 'create': {
         const result = saveSource(input);
         // One-time disclosure. Never place credentials in a URL, redirect, or response cache.
-        if (result.token && setup && isForm(req)) return nativeSetupReceipt(result.token);
+        if (result.token && setup && isForm(req)) {
+          const origin = req.headers.get('origin');
+          const accepts = AGENT_PAYLOADS.filter(p => input[p] === 'on');
+          return nativeSetupReceipt(origin && accepts.length
+            ? agentPrompt({ origin, token: result.token, id: result.id, name: String(input.name).trim(), accepts }) : result.token);
+        }
         return result.token || !isForm(req) ? json(result, 201) : ok('Source added.', result.id);
       }
       case 'update':
@@ -73,20 +78,13 @@ export async function POST(req: Request) {
         if (!id) return error('Select an editable source.');
         const cfg = getConfig().connectors.find(c => c.id === id && c.origin === 'ui');
         if (!cfg) return error('Editable source not found.', 404);
-        return json({ id, preset: cfg.preset, token: rotateToken(id) });
-      }
-      case 'test': {
-        const config = getConfig();
-        const source = config.connectors.find(c => c.id === id);
-        if (!source) return error('Source not found.', 404);
-        const result = await testSource(source, config.tenant);
-        return isForm(req) ? ok(`Connected. Found ${result.count} ${result.unit}.`, id) : json(result);
+        return json({ id, preset: cfg.preset, token: rotateToken(id), issuedAt: new Date().toISOString() });
       }
       default: return error('Unsupported source action.');
     }
   } catch (e) {
-    if (e instanceof ConfigError || e instanceof ConnectorError) return error(e.message);
+    if (e instanceof ConfigError) return error(e.message);
     console.error('[admin/sources] operation failed:', e);
-    return error(input.action === 'test' ? 'Could not connect. Check the source address and credentials.' : 'Could not save the source.', 502);
+    return error('Could not save the source.', 502);
   }
 }

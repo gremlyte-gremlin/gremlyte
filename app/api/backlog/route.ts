@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { redis } from '@/lib/redis';
 import { BACKLOG_INDEX_KEY, isCategory, isStatus, itemKey } from '@/lib/backlog';
 import { loadBacklog, writeOrder } from '@/lib/backlog-store';
+import { createBacklogItem, promoteBacklogItem, WorkError } from '@/lib/work';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,29 +22,9 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const title = normalizeString(body.title);
-    if (!title) return NextResponse.json({ error: 'title is required' }, { status: 400 });
-
-    const id = crypto.randomUUID();
-    const now = new Date().toISOString();
-    const item: Record<string, string> = {
-      title,
-      description: normalizeString(body.description),
-      category: isCategory(body.category) ? body.category : 'side-project',
-      status: isStatus(body.status) ? body.status : 'backlog',
-      created_at: now,
-      updated_at: now,
-    };
-
-    await redis.hset(itemKey(id), item);
-    // New items land at the bottom of the priority order.
-    const lowest = await redis.zrevrange(BACKLOG_INDEX_KEY, 0, 0, 'WITHSCORES');
-    const nextScore = lowest.length === 2 ? Number(lowest[1]) + 1 : 0;
-    await redis.zadd(BACKLOG_INDEX_KEY, nextScore, id);
-
-    return NextResponse.json({ id, ...item });
+    return NextResponse.json(await createBacklogItem(redis, await req.json()));
   } catch (e) {
+    if (e instanceof WorkError) return NextResponse.json({ error: e.message }, { status: e.status });
     console.error('[api]', e); return NextResponse.json({ error: 'request failed' }, { status: 500 });
   }
 }
@@ -56,6 +37,8 @@ export async function PUT(req: Request) {
     if (!(await redis.exists(itemKey(id)))) {
       return NextResponse.json({ error: 'not found' }, { status: 404 });
     }
+
+    if (body.promote === true) return NextResponse.json({ task: await promoteBacklogItem(redis, id) });
 
     const updates: Record<string, string> = { updated_at: new Date().toISOString() };
 
@@ -83,6 +66,7 @@ export async function PUT(req: Request) {
     await redis.hset(itemKey(id), updates);
     return NextResponse.json({ id, ...(await redis.hgetall(itemKey(id))) });
   } catch (e) {
+    if (e instanceof WorkError) return NextResponse.json({ error: e.message }, { status: e.status });
     console.error('[api]', e); return NextResponse.json({ error: 'request failed' }, { status: 500 });
   }
 }

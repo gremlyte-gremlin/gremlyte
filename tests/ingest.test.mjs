@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { parseConfig, synthesizeConfig, withLegacyConnector } from '../lib/connectors/config.ts';
+import { parseConfig, withLegacyConnector } from '../lib/connectors/config.ts';
 import { resolveIngestToken, validateAgent, validateActivity, validateApproval, parseBatch, gateDecision, mergeState, stricter } from '../lib/connectors/ingest.ts';
 import { initIngestSchema, upsertApproval, claimApproval, finishApproval, listApprovalItems, upsertIngestAgent, listIngestAgents } from '../lib/ingest-store.ts';
 import { decide as authDecide } from '../lib/auth.ts';
@@ -31,12 +31,6 @@ test('resolveIngestToken: unknown, empty, scoped, legacy', () => {
 test('config: duplicate ingest tokens and unset secrets are startup errors', () => {
   assert.throws(() => parseConfig('connectors:\n  - {id: a, kind: ingest, token: x}\n  - {id: b, kind: ingest, token: x}\n', {}), /already used/);
   assert.throws(() => parseConfig('connectors:\n  - {id: a, kind: ingest, token: "${NOPE}"}\n', {}), /connector "a".*NOPE/);
-});
-
-test('env synthesis has no guessed hosts', () => {
-  const none = synthesizeConfig({});
-  assert.deepEqual(none.connectors, []);
-  assert.ok(none.notices.some(n => /OPENCLAW_BASE_URL/.test(n)));
 });
 
 test('validateAgent: caps, unknown fields dropped, bad href/color rejected', () => {

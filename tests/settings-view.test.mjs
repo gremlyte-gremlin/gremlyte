@@ -8,6 +8,6 @@ test('Settings fallback links keep the section and encode row names as data', ()
   assert.deepEqual(Object.fromEntries(url.searchParams), { tab: 'infra', row: 'Example & tab=users', mode: 'edit' });
 });
 
-test('Setup shares the source picker without leaving the setup route', () => {
+test('The custom key form stays on the setup route', () => {
   assert.equal(settingsHref('sources', { mode: 'add', kind: 'ingest' }, true), '/setup/sources?mode=add&kind=ingest');
 });

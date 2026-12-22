@@ -6,13 +6,14 @@ import { setupIngestFixture } from './fixtures/ingest-env.mjs';
 const { tokens, origin } = setupIngestFixture();
 const { POST: mcp, GET } = await import('../app/mcp/route.ts');
 const { POST: ingestPost } = await import('../app/api/ingest/[kind]/route.ts');
+const { GET: tasksGet, POST: tasksPost } = await import('../app/api/ingest/tasks/route.ts');
 const { getDb } = await import('../lib/db.ts');
 const { getConfig } = await import('../lib/connectors/config.ts');
 const { runDecide } = await import('../lib/connectors/decide.ts');
 const { ingest } = await import('../lib/connectors/builtin/ingest.ts');
 const { listApprovalItems, listIngestAgents } = await import('../lib/ingest-store.ts');
 const versions = ['2025-06-18', '2025-11-25'];
-const toolNames = ['check_approval', 'log_activity', 'report_status', 'request_approval'];
+const toolNames = ['add_task', 'check_approval', 'list_tasks', 'log_activity', 'report_status', 'request_approval', 'update_task'];
 const clientInfo = { name: 'tests', version: '1.0.0' };
 
 function request(method, params, { token = tokens.own, version = versions[1], headers = {} } = {}) {
@@ -43,7 +44,7 @@ function dashboardDecide(id, decision, confirmed) {
     listApprovalItems(db, config.tenant, 'own').find(i => i.id === `own:${id}`)?.revision);
 }
 
-test('MCP serves both 2025 initialize revisions and lists the four tools', async () => {
+test('MCP serves both 2025 initialize revisions and lists the tools', async () => {
   for (const version of versions) {
     const initialized = await rpc('initialize', { protocolVersion: version, capabilities: {}, clientInfo }, { version });
     assert.equal(initialized.protocolVersion, version);
@@ -122,7 +123,7 @@ test('MCP rejects unauthorized scopes and validates approval input consistently 
 
 test('MCP reports status and activity in the resolved source and tenant', async () => {
   assert.deepEqual((await call('report_status', { name: 'Test Agent', status: 'running' })).structuredContent, { ok: true });
-  assert.equal(listIngestAgents(getDb(), 'qa', 'own')[0].id, 'own:mcp');
+  assert.equal(listIngestAgents(getDb(), 'qa', 'own')[0].id, 'own:own');
   assert.deepEqual(listIngestAgents(getDb(), 'wrong-tenant', 'own'), []);
   assert.deepEqual((await call('log_activity', { agent: 'Test Agent', action: 'Sample action', consequential: true })).structuredContent, { ok: true });
   const log = getDb().prepare(`SELECT tenant_id, source FROM task_log WHERE agent='Test Agent'`).get();
@@ -144,4 +145,17 @@ test('MCP rejects bad credentials and Origin, and rate limits a single token', a
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get('retry-after'), '60');
   assert.equal((await request('tools/list', {})).status, 200);
+});
+
+test('the tasks API needs a key that accepts tasks, and never falls through to approvals', async () => {
+  const req = (method, token) => new Request(`${origin}/api/ingest/tasks`, { method, headers: token ? { Authorization: `Bearer ${token}` } : {}, ...(method === 'POST' && { body: '{"title":"x"}' }) });
+  for (const [method, handler] of [['GET', tasksGet], ['POST', tasksPost]]) {
+    assert.equal((await handler(req(method))).status, 401);
+    assert.equal((await handler(req(method, 'nope'))).status, 401);
+    for (const token of [tokens.own, tokens.legacy]) assert.equal((await handler(req(method, token))).status, 403);
+  }
+  const viaKind = await ingestPost(req('POST', tokens.own), { params: Promise.resolve({ kind: 'tasks' }) });
+  assert.equal(viaKind.status, 404);
+  const tool = await call('list_tasks', {});
+  assert.equal(tool.isError, true);
 });

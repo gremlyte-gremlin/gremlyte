@@ -4,7 +4,7 @@ Have an agent draft a post and push it to Gremlyte. A human reviews the caption 
 
 ## Set up the source
 
-In **Settings → Sources**, create an ingest source with **Approvals** enabled and save its token. Send requests to `POST /api/ingest/approvals` with that token in the `Authorization: Bearer` header. Use a stable `externalId` for each draft and a new ID for a different post.
+In **Settings → Agents → Add agent → Advanced → Custom key**, create a key with **Approvals** enabled and save its token. Send requests to `POST /api/ingest/approvals` with that token in the `Authorization: Bearer` header. Use a stable `externalId` for each draft and a new ID for a different post.
 
 Under **Advanced: approval callback**, enter a URL such as `https://publisher.example/drafts/{id}/{action}`. Gremlyte sends a POST with `{id}` replaced by the draft ID and `{action}` by `approve` or `reject`. The JSON body includes `id`, `action`, and `reason`. If your service requires authentication, set its bearer in **Callback bearer**. Use a fixed host and keep placeholders in the path.
 

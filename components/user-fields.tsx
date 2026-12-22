@@ -4,7 +4,7 @@ import { ROLES, type Role } from '@/lib/roles';
 
 export function UsernameField({ help, error }: { help?: string; error?: string } = {}) {
   return <Field label="Username" name="username" autoComplete="username" required help={help} error={error}
-    minLength={2} maxLength={32} pattern="[a-zA-Z0-9._\\-]{2,32}" />;
+    minLength={2} maxLength={32} pattern="[a-zA-Z0-9._\-]{2,32}" />;
 }
 
 export function PasswordField({ label = 'Password', name = 'password', current = false, error, ref, onChange }: {

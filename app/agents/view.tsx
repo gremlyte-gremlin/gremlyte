@@ -22,7 +22,7 @@ function AgentsView({ agentId }: { agentId: string | null }) {
   const sorted = useMemo(() => sortByTeam(agents ?? []), [agents]);
   return (
     <>
-      <PageHeader title="Agents" subtitle="Every agent from your connected sources, grouped by team." />
+      <PageHeader title="Agents" subtitle="Every agent from your connected sources, in the groups you choose." />
       <AgentRoster agents={sorted} loading={agents === null} errors={errors} history={history} activity={activity}
         variant="full" agentId={agentId} />
     </>

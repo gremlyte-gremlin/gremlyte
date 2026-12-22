@@ -368,23 +368,14 @@ export function CellPreview({ text }: { text: string }) {
 
 export function TeamColorField({ value = 1 }: { value?: number }) {
   return <fieldset className="min-w-0">
-    <legend className="mb-1 text-xs text-ink-muted">Team color</legend>
+    <legend className="mb-1 text-xs text-ink-muted">Group color</legend>
     <div className="flex flex-wrap gap-2">
       {Array.from({ length: 6 }, (_, i) => i + 1).map(n => <label key={n} className="relative cursor-pointer">
-        <input className="peer sr-only" type="radio" name="color" value={n} defaultChecked={n === value} aria-label={`Team color ${n}`} />
+        <input className="peer sr-only" type="radio" name="color" value={n} defaultChecked={n === value} aria-label={`Group color ${n}`} />
         <span aria-hidden="true" style={{ backgroundColor: teamColor(n) }} className="block size-6 border border-border peer-checked:border-ink peer-checked:outline-1 peer-checked:outline-offset-2 peer-checked:outline-ink peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-warn" />
       </label>)}
     </div>
   </fieldset>;
-}
-
-export function OptionPicker({ label, options }: { label: string; options: { label: string; description: string; href: string }[] }) {
-  return <ul aria-label={label} className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
-    {options.map(option => <li key={option.href}>
-      <BtnLink href={option.href} tone="accent">{option.label}</BtnLink>
-      <Note>{option.description}</Note>
-    </li>)}
-  </ul>;
 }
 
 /* ---------- Visual bits ---------- */

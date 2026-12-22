@@ -322,3 +322,11 @@ export function listIngestAgents(db: DatabaseSync, tenant: string, source: strin
     tag: (r.tag as string) ?? undefined, color: (r.color as AgentRow['color']) ?? undefined,
   }));
 }
+
+/** Who a task can be assigned to: every connected key, plus each agent that has reported. IDs match the roster's agent keys. */
+export function listAssignees(db: DatabaseSync, config: { tenant: string; connectors: { id: string; name?: unknown }[] }) {
+  return config.connectors.flatMap(c => [
+    { id: c.id, name: typeof c.name === 'string' ? c.name : c.id, source: c.id },
+    ...listIngestAgents(db, config.tenant, c.id).map(a => ({ id: a.id.slice(c.id.length + 1), name: a.name, source: c.id })),
+  ]);
+}

@@ -4,7 +4,7 @@ Overview shows how much of each Claude, ChatGPT/Codex, GitHub Copilot or Cursor 
 
 ## Set up a reporter
 
-1. As an admin, open **Settings → Sources**, add a push (`ingest`) source, and select **Limits** only (uncheck **Agents** and **Activity**). Copy the issued token; it isn't shown again. Alternatively, give the server a random `LIMITS_TOKEN` and add this to `connectors` in your YAML:
+1. As an admin, open **Settings → Agents → add agent → Advanced → Custom key**, and select **Limits** only (uncheck **Agents** and **Activity**). Copy the issued token; it isn't shown again. Alternatively, give the server a random `LIMITS_TOKEN` and add this to `connectors` in your YAML:
 
    ```yaml
     - { id: limits-pc, kind: ingest, token: "${LIMITS_TOKEN}", accepts: [limits] }

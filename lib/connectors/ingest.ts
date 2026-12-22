@@ -6,7 +6,7 @@ import { DECIDING_RESET_MS, safeHref } from './merge.ts';
 import type { ApprovalItem, SideEffect } from './types.ts';
 
 export const DEFAULT_INGEST_KINDS = ['agents', 'activity', 'approvals'] as const;
-export const INGEST_KINDS = [...DEFAULT_INGEST_KINDS, 'limits'] as const;
+export const INGEST_KINDS = [...DEFAULT_INGEST_KINDS, 'tasks', 'limits'] as const;
 export type IngestKind = (typeof INGEST_KINDS)[number];
 export const MAX_ITEMS = 100;
 export const MAX_BYTES = 256 * 1024;
