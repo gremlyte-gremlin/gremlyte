@@ -1,5 +1,5 @@
-import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
-import { safeEqual, SESSION_TTL_SEC, type Role } from './auth.ts';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { SESSION_TTL_SEC, type Role } from './auth.ts';
 import { getDb } from './db.ts';
 
 export type User = { id: string; username: string; role: Role };
@@ -86,33 +86,15 @@ export function changeOwnPassword(id: string, expectedHash: string, hash: string
     .run(hash, new Date().toISOString(), id, expectedHash).changes);
 }
 
-const setup = globalThis as typeof globalThis & { gremlyteSetupCode?: string };
-const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+/** True until there is an admin. The first person to open the dashboard creates it, then setup is closed. */
+export const setupRequired = (): boolean =>
+  !getDb().prepare("SELECT 1 FROM users WHERE role = 'admin' AND disabled = 0").get();
 
-export function setupRequired(): boolean {
-  if (getDb().prepare("SELECT 1 FROM users WHERE role = 'admin' AND disabled = 0").get()) {
-    delete setup.gremlyteSetupCode;
-    return false;
-  }
-  if (!setup.gremlyteSetupCode) {
-    const group = () => Array.from({ length: 4 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
-    setup.gremlyteSetupCode = group() + '-' + group();
-    console.info('[gremlyte] First-run setup: open /setup and enter code %s', setup.gremlyteSetupCode);
-  }
-  return true;
-}
-
-export function matchSetupCode(code: string): boolean {
-  return setupRequired() && !!setup.gremlyteSetupCode && safeEqual(code.trim().toUpperCase(), setup.gremlyteSetupCode);
-}
-
-export function completeSetup(code: string, username: string, hash: string): string | null {
-  if (!matchSetupCode(code)) return null;
+/** Null if there is already an admin, or the username is taken. */
+export function completeSetup(username: string, hash: string): string | null {
   const id = randomUUID(), now = new Date().toISOString();
   const inserted = getDb().prepare(`INSERT INTO users (id, username, password_hash, role, created_at, updated_at)
     SELECT ?, ?, ?, 'admin', ?, ? WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND disabled = 0)
     ON CONFLICT(username) DO NOTHING`).run(id, username, hash, now, now);
-  if (!inserted.changes) return null;
-  delete setup.gremlyteSetupCode;
-  return createSession(id, hash);
+  return inserted.changes ? createSession(id, hash) : null;
 }

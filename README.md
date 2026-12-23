@@ -39,10 +39,9 @@ git clone https://github.com/gremlyte-gremlin/gremlyte.git
 cd gremlyte
 cp .env.example .env
 docker compose up -d
-docker compose logs gremlyte   # setup code; run again if it is not there yet
 ```
 
-1. Open <http://localhost:3000>, enter the setup code from the logs, and create your admin account.
+1. Open <http://localhost:3000> and pick a username and password.
 2. Name your agent and click **Create key**.
 3. Paste the prompt you get into your agent. It sets itself up and appears on the dashboard.
 

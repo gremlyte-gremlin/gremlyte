@@ -1,6 +1,6 @@
 # Contributing to Gremlyte
 
-Use Node.js 22.13 or newer and a local Redis instance. Run `npm ci`, copy `.env.example` to `.env.local`, configure Redis, and run `npm run dev`. Use the setup code from the server log to create the first admin at `/setup`.
+Use Node.js 22.13 or newer and a local Redis instance. Run `npm ci`, copy `.env.example` to `.env.local`, configure Redis, and run `npm run dev`. Open the site to create your admin account.
 
 Before opening a pull request, run:
 

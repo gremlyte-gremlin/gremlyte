@@ -32,7 +32,7 @@ The design is in [connectors.md](connectors.md). The plan-limits reporter adapte
 Add any of these to `.env` (or `.env.local` for `npm run dev`).
 
 ```bash
-# --- Auth (first-run setup code in server logs; no auth env required) ---
+# --- Auth (create your admin account on first open; no auth env required) ---
 # Existing installs only: optionally import a legacy scrypt hash as user admin.
 DASH_ADMIN_PASSWORD_HASH=
 # Set to true when served over HTTPS, e.g. behind a single reverse proxy such as Nginx Proxy Manager.

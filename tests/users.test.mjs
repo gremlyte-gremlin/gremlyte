@@ -10,24 +10,16 @@ process.env.SQLITE_DATA_DIR = directory;
 delete process.env.SQLITE_PATH;
 delete process.env.DASH_ADMIN_PASSWORD_HASH;
 const { getDb } = await import('../lib/db.ts');
-const { setupRequired, matchSetupCode, completeSetup, createUser, changeUser, createSession,
+const { setupRequired, completeSetup, createUser, changeUser, createSession,
   revokeSession, lookupSession, credentials, changeOwnPassword, listUsers } = await import('../lib/users.ts');
 after(() => { getDb().close(); rmSync(directory, { recursive: true, force: true }); });
 
-test('first-run code is logged once and consumed only by successful setup', t => {
-  const logs = t.mock.method(console, 'info', () => {});
+test('the first account is an admin and closes setup', () => {
   assert.equal(setupRequired(), true);
-  assert.equal(setupRequired(), true);
-  assert.equal(logs.mock.callCount(), 1);
-  const [message, code] = logs.mock.calls[0].arguments;
-  assert.match(message, /First-run setup/);
-  assert.match(code, /^[A-HJ-KM-NP-Z2-9]{4}-[A-HJ-KM-NP-Z2-9]{4}$/);
-  assert.equal(matchSetupCode('bad'), false);
-  assert.equal(completeSetup('bad', 'admin', 'hash'), null);
-  const cookie = completeSetup(code, 'Admin', 'hash');
+  const cookie = completeSetup('Admin', 'hash');
   assert.equal(lookupSession(cookie).role, 'admin');
   assert.equal(setupRequired(), false);
-  assert.equal(completeSetup(code, 'second', 'hash'), null);
+  assert.equal(completeSetup('second', 'hash'), null);
   assert.equal(listUsers().length, 1);
   assert.equal(Object.getPrototypeOf(listUsers()[0]), Object.prototype);
 });
