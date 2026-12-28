@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentCreate, agentList, agentUpdate, createTask, MAX_AGENT_ITEMS, promoteBacklogItem, resolveAssignee, TASK_INDEX_KEY, updateTask, WorkError } from '../lib/work.ts';
+import { agentCreate, agentList, agentUpdate, createBacklogItem, createTask, MAX_AGENT_ITEMS, moveBacklogItem, promoteBacklogItem, resolveAssignee, TASK_INDEX_KEY, updateTask, WorkError } from '../lib/work.ts';
 import { ingestTokenAllowed } from '../lib/auth.ts';
 import { ingest } from '../lib/connectors/builtin/ingest.ts';
 
@@ -42,6 +42,42 @@ test('moving a backlog item to the board makes one task and only once', async ()
   // Editing only the title must not send it back to the backlog.
   assert.equal((await agentUpdate(db, idea.id, { title: 'Renamed' }, 'pi')).status, 'in-progress');
   await rejects(agentUpdate(db, idea.id, { status: 'todo' }, 'pi'), 409);
+});
+
+test('a backlog item and its task stay in step, whoever moves them', async () => {
+  const db = fakeRedis();
+  const { id } = await createBacklogItem(db, { title: 'Idea' });
+  const task = await promoteBacklogItem(db, id);
+  const both = async () => [(await db.hgetall(`backlog:${id}`)).status, (await db.hgetall(`task:${task.id}`)).status];
+  assert.deepEqual(await both(), ['in-progress', 'todo']);
+  await updateTask(db, task.id, { status: 'done' });
+  assert.deepEqual(await both(), ['done', 'done'], 'finishing the task finishes the item');
+  for (const [status, lane] of [['in-progress', 'doing'], ['backlog', 'todo'], ['done', 'done'], ['backlog', 'todo']]) {
+    await moveBacklogItem(db, id, status);
+    assert.deepEqual(await both(), [status, lane]);
+  }
+  assert.deepEqual((await agentList(db)).map(t => t.id), [id], 'a parked task is not listed twice');
+  assert.equal((await agentUpdate(db, id, { status: 'doing' }, 'pi')).id, task.id, 'moving again reuses the task');
+  await agentUpdate(db, task.id, { status: 'done' }, 'pi');
+  assert.deepEqual(await both(), ['done', 'done']);
+  await agentUpdate(db, id, { status: 'backlog' }, 'pi');
+  assert.deepEqual(await both(), ['backlog', 'todo']);
+  assert.deepEqual(await db.zrange(TASK_INDEX_KEY), [task.id]);
+});
+
+test('links survive deletions, and items without a task only get one when work starts', async () => {
+  const db = fakeRedis();
+  const task = await createTask(db, { title: 'x', backlog_id: 'forged' });
+  assert.equal(task.backlog_id, undefined);
+  await db.hset(`task:${task.id}`, { backlog_id: 'deleted' });
+  await updateTask(db, task.id, { status: 'done' });
+  assert.equal(await db.exists('backlog:deleted'), 0);
+  const { id } = await createBacklogItem(db, { title: 'Idea' });
+  await db.hset(`backlog:${id}`, { task_id: 'gone' });
+  await moveBacklogItem(db, id, 'done');
+  assert.equal(await db.exists('task:gone'), 0);
+  await moveBacklogItem(db, id, 'in-progress');
+  assert.equal((await db.zrange(TASK_INDEX_KEY)).length, 2);
 });
 
 test('bad input is refused and other keys cannot be reached', async () => {

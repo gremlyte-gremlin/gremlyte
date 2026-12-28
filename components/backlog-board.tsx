@@ -6,7 +6,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-
 import { CSS } from '@dnd-kit/utilities';
 import { usePollState } from '@/lib/use-poll';
 import { BACKLOG_CATEGORIES, BACKLOG_STATUSES, type BacklogItem } from '@/lib/backlog';
-import { ActionRow, Btn, ErrorNote, Facts, Field, FilterTabs, InlineConfirm, Note, Panel, SelectField, Spinner, StatusGlyph, TextField } from '@/components/tui';
+import { ActionRow, Btn, ErrorNote, Facts, Field, FilterTabs, InlineConfirm, Note, Panel, SelectField, Spinner, StatusGlyph, TextField, tuiSelect } from '@/components/tui';
 
 const statusOptions = BACKLOG_STATUSES.map((value, i) => ({ value, label: ['Backlog', 'In progress', 'Done'][i] }));
 const statusLabel = (status: string) => statusOptions.find(o => o.value === status)?.label ?? status;
@@ -16,8 +16,9 @@ const emptyDraft = { title: '', description: '', category: 'side-project', statu
 
 type Selection = { id: string; mode: 'read' | 'edit' | 'delete' };
 
-function BacklogRow({ item, rank, dragDisabled, open, onSelect, inspectorId }: {
+function BacklogRow({ item, rank, dragDisabled, open, onSelect, inspectorId, statusDisabled, onStatus }: {
   item: BacklogItem; rank: number; dragDisabled: boolean; open: boolean; onSelect: () => void; inspectorId: string;
+  statusDisabled: boolean; onStatus?: (status: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id, disabled: dragDisabled });
   return <li ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.5 : 1 }}
@@ -32,7 +33,10 @@ function BacklogRow({ item, rank, dragDisabled, open, onSelect, inspectorId }: {
       </div>
     </div>
     <ActionRow>
-      <StatusGlyph status={item.status} label={statusLabel(item.status)} />
+      {onStatus ? <select aria-label={`Status for ${item.title}`} value={item.status} disabled={statusDisabled}
+        onChange={e => onStatus(e.target.value)} className={`${tuiSelect} max-w-full min-h-11 py-0 text-xs md:min-h-0`}>
+        {statusOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+      </select> : <StatusGlyph status={item.status} label={statusLabel(item.status)} />}
       <Btn touch aria-label={`Inspect ${item.title}`} aria-expanded={open} aria-controls={open ? inspectorId : undefined}
         data-inspect={item.id} onClick={onSelect}>Inspect</Btn>
     </ActionRow>
@@ -140,8 +144,16 @@ export function BacklogBoard({ onCount, onPromoted, readOnly = false }: { readOn
       select(id ? { id, mode: 'read' } : undefined, true);
       setNotice(id ? 'Backlog item saved.' : 'Backlog item added.');
       void refresh();
+      if (id && changed.status) onPromoted?.();
     }
   };
+
+  const move = (id: string, status: string) => void mutate('PUT', { id, status },
+    'Could not confirm the move. Try again or check the current status.', () => {
+      setItems(prev => prev.map(i => i.id === id ? { ...i, status } : i));
+      setNotice(`Status changed to ${statusLabel(status)}.`);
+      onPromoted?.();
+    });
 
   const promote = (item: BacklogItem) => void write(async () => {
     const res = await send('/api/backlog', 'PUT', { id: item.id, promote: true });
@@ -149,7 +161,7 @@ export function BacklogBoard({ onCount, onPromoted, readOnly = false }: { readOn
     if (!res.ok) throw new Error();
     onPromoted?.();
     setItems(prev => prev.map(i => i.id === item.id ? { ...i, status: 'in-progress' } : i));
-    setNotice('Moved to the Active board.');
+    setNotice('Moved to To-Do on the Active board.');
   }, 'Could not confirm the move. Check the Active board before trying again.');
 
   const remove = (item: BacklogItem) => void mutate('DELETE', { id: item.id },
@@ -163,7 +175,7 @@ export function BacklogBoard({ onCount, onPromoted, readOnly = false }: { readOn
   const open = Boolean(selection && (selected || selection.mode === 'edit' && !selection.id));
 
   return <div className="flex min-w-0 flex-col gap-4">
-    <Note>Top of the list is highest priority. Inspect an item to change its order or move it to the Active board.</Note>
+    <Note>Top of the list is highest priority. Change status here, or inspect an item to reorder it or move it to To-Do. Linked tasks stay in sync with the Active board.</Note>
     <FilterTabs value={filter} onChange={setFilter} options={filters.map(f => ({ ...f,
       count: loaded ? (f.value === 'all' ? items.length : items.filter(i => i.status === f.value).length) : undefined,
     }))} />
@@ -185,6 +197,8 @@ export function BacklogBoard({ onCount, onPromoted, readOnly = false }: { readOn
               {loaded && !loading && !visible.length && <li><Note>No items in this view.</Note></li>}
               {visible.map(item => <BacklogRow key={item.id} item={item} rank={items.indexOf(item) + 1}
                 dragDisabled={filter !== 'all' || readOnly || busy} inspectorId={inspectorId} open={selection?.id === item.id}
+                statusDisabled={busy || (selection?.id === item.id && selection.mode === 'edit')}
+                onStatus={readOnly ? undefined : status => move(item.id, status)}
                 onSelect={() => { if (!pending.current) select({ id: item.id, mode: 'read' }); }} />)}
             </ul>
           </SortableContext>

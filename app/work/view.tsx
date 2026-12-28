@@ -6,9 +6,8 @@ import { TaskBoard } from '@/components/task-board';
 import { useReadOnly } from '@/components/access';
 import { FilterTabs, Note, PageHeader } from '@/components/tui';
 
-// Backlog (ideas, manually prioritized) and Tasks (active work, Kanban) are
-// genuinely different Redis data models, so they sit one tab apart. "Promote"
-// on a backlog row bridges them: it creates a task and marks the item in-progress.
+// Backlog ranks ideas; the Active board tracks task lanes. Linked items sync
+// status across both tabs, and the Active board refreshes after backlog moves.
 
 export default function WorkPage() {
   const readOnly = useReadOnly();
@@ -20,7 +19,7 @@ export default function WorkPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title="Work" subtitle="Move active tasks between lanes. Backlog ideas stay separate until promoted." />
+      <PageHeader title="Work" subtitle="Prioritize ideas in the backlog and move active tasks between lanes. Linked items stay in sync." />
       {readOnly && <Note>Read-only access. Work items cannot be changed.</Note>}
       <FilterTabs
         value={tab}

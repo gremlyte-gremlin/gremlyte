@@ -1,7 +1,7 @@
 // Work items: the active board (tasks) and the backlog. Shared by the dashboard routes and the agent API.
 // Takes the Redis client as an argument so tests can pass a fake.
 import type Redis from 'ioredis';
-import { BACKLOG_INDEX_KEY, isCategory, isStatus, itemKey } from './backlog.ts';
+import { BACKLOG_INDEX_KEY, isCategory, isStatus, itemKey, type BacklogStatus } from './backlog.ts';
 
 type Store = Pick<Redis, 'hset' | 'hgetall' | 'exists' | 'zadd' | 'zcard' | 'zrange' | 'zrevrange'>;
 type Input = Record<string, unknown>;
@@ -66,7 +66,12 @@ export async function updateTask(db: Store, id: string, input: Input, updatedBy?
   if (input.status !== undefined) updates.status = oneOf(input, 'status', TASK_STATUSES);
   if (input.priority !== undefined) updates.priority = oneOf(input, 'priority', PRIORITIES);
   await db.hset(taskKey(id), updates);
-  return { ...(await db.hgetall(taskKey(id))), id } as WorkItem;
+  const task = { ...(await db.hgetall(taskKey(id))), id } as WorkItem;
+  // Keep the backlog item it came from in step. Skip one that was deleted: writing would bring it back.
+  if (updates.status && task.backlog_id && await db.exists(itemKey(task.backlog_id))) {
+    await db.hset(itemKey(task.backlog_id), { status: updates.status === 'done' ? 'done' : 'in-progress', updated_at: updates.updated_at });
+  }
+  return task;
 }
 
 export async function createBacklogItem(db: Store, input: Input, createdBy = ''): Promise<WorkItem> {
@@ -85,14 +90,35 @@ export async function createBacklogItem(db: Store, input: Input, createdBy = '')
   return { id, ...item };
 }
 
-/** Move a backlog item to the board. The task remembers who wrote the idea, and an item can only move once. */
+/** Put a backlog item on the board, reusing the task it already has, and link the two so later moves reach both. */
+async function putOnBoard(db: Store, item: Record<string, string>, id: string, input: Input, by: string): Promise<WorkItem> {
+  const reuse = item.task_id && await db.exists(taskKey(item.task_id));
+  const task = reuse ? await updateTask(db, item.task_id, input, by)
+    : await createTask(db, { title: item.title, description: item.description, ...input }, item.created_by, by);
+  await db.hset(taskKey(task.id), { backlog_id: id });
+  await db.hset(itemKey(id), { status: 'in-progress', task_id: task.id, updated_at: new Date().toISOString(), ...(by && { updated_by: by }) });
+  return { ...task, backlog_id: id };
+}
+
+/** Change a backlog item's status, and its task's lane with it. The task is never deleted. */
+export async function moveBacklogItem(db: Store, id: string, status: BacklogStatus, by = ''): Promise<void> {
+  const item = await db.hgetall(itemKey(id));
+  if (!item.title) throw new WorkError('not found', 404);
+  if (item.status === status) return;
+  if (status === 'in-progress') { await putOnBoard(db, item, id, { status: 'doing' }, by); return; }
+  const change = { updated_at: new Date().toISOString(), ...(by && { updated_by: by }) };
+  if (item.task_id && await db.exists(taskKey(item.task_id))) {
+    await db.hset(taskKey(item.task_id), { ...change, status: status === 'done' ? 'done' : 'todo' });
+  }
+  await db.hset(itemKey(id), { ...change, status });
+}
+
+/** Move a backlog item to the board. The task remembers who wrote the idea, and an item already there is refused. */
 export async function promoteBacklogItem(db: Store, id: string, input: Input = {}, by = ''): Promise<WorkItem> {
   const item = await db.hgetall(itemKey(id));
   if (!item.title) throw new WorkError('not found', 404);
   if (item.status !== 'backlog') throw new WorkError('this backlog item was already moved to the board or finished', 409);
-  const task = await createTask(db, { title: item.title, description: item.description, ...input }, item.created_by, by);
-  await db.hset(itemKey(id), { status: 'in-progress', updated_at: new Date().toISOString(), ...(by && { updated_by: by }) });
-  return task;
+  return putOnBoard(db, item, id, { status: 'todo', ...input }, by);
 }
 
 // ---- agent view: one list, where status "backlog" means the Backlog tab ----
@@ -124,7 +150,10 @@ export function resolveAssignee(input: Input, agents: Assignee[]): Input {
 export async function agentList(db: Store, filter: Input = {}, mine: readonly string[] = []): Promise<WorkItem[]> {
   const status = oneOf(filter, 'status', AGENT_STATUSES, '');
   const [tasks, backlog] = await Promise.all([listTasks(db), load(db, BACKLOG_INDEX_KEY, itemKey)]);
-  return [...tasks, ...backlog.filter(item => item.status === 'backlog')]
+  const ideas = backlog.filter(item => item.status === 'backlog');
+  // An item moved back to the backlog keeps its task; list it once, as the backlog item.
+  const parked = new Set(ideas.map(item => item.task_id));
+  return [...tasks.filter(task => !parked.has(task.id)), ...ideas]
     .filter(item => status ? item.status === status : item.status !== 'done')
     .filter(item => !filter.mine || mine.includes(item.assigned_to))
     .slice(0, 100);
@@ -156,9 +185,10 @@ export async function agentUpdate(db: Store, rawId: unknown, input: Input, self:
     return promoteBacklogItem(db, id, { ...input, status }, self);
   }
   backlogOnly(input);
-  const updates: Record<string, string> = { status, updated_at, updated_by: self };
+  const updates: Record<string, string> = { updated_at, updated_by: self };
   if (input.title !== undefined) updates.title = title(input);
   if (input.description !== undefined) updates.description = text(input, 'description');
   await db.hset(itemKey(id), updates);
-  return { ...item, ...updates, id };
+  if (status === 'backlog' || status === 'done') await moveBacklogItem(db, id, status, self);
+  return { ...item, ...updates, status, id };
 }

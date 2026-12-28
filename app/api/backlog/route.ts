@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { redis } from '@/lib/redis';
 import { BACKLOG_INDEX_KEY, isCategory, isStatus, itemKey } from '@/lib/backlog';
 import { loadBacklog, writeOrder } from '@/lib/backlog-store';
-import { createBacklogItem, promoteBacklogItem, WorkError } from '@/lib/work';
+import { createBacklogItem, moveBacklogItem, promoteBacklogItem, WorkError } from '@/lib/work';
 
 export const dynamic = 'force-dynamic';
 
@@ -60,10 +60,10 @@ export async function PUT(req: Request) {
       if (!isStatus(body.status)) {
         return NextResponse.json({ error: 'invalid status' }, { status: 400 });
       }
-      updates.status = body.status;
     }
 
     await redis.hset(itemKey(id), updates);
+    if (isStatus(body.status)) await moveBacklogItem(redis, id, body.status);
     return NextResponse.json({ id, ...(await redis.hgetall(itemKey(id))) });
   } catch (e) {
     if (e instanceof WorkError) return NextResponse.json({ error: e.message }, { status: e.status });
